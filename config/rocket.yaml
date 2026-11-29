@@ -52,7 +52,11 @@ sensors:
   imu_rate_hz: 500.0             # TODO: how often the flight computer reads the gyro
   # Gyro errors (Milestone 4). Look these up in your IMU's data sheet.
   gyro_noise_std_degps: 0.1      # TODO: random noise on each sample (1 standard deviation)
-  gyro_bias_degps: 0.2           # TODO: constant offset left after on-pad calibration
+  gyro_bias_degps: 0.2           # TODO: constant offset of the raw gyro (data sheet "zero-rate offset")
+  # Pad calibration: average the gyro this long before launch to measure the bias (0 = off).
+  pad_calibration_s: 2.0
+  gyro_bias_instability_degps: 0.02  # TODO: random bias shift between calibration and flight
+                                     # (temperature, vibration); 1 standard deviation
 
 controller:
   control_rate_hz: 100.0         # TODO: how often the control loop runs (slower than the IMU)

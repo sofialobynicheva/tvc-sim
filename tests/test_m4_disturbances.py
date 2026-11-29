@@ -24,14 +24,16 @@ def test_wind_gust_shape(cfg):
 
 def test_gyro_bias_makes_estimate_drift(cfg):
     """Rocket not rotating at all: the estimate still drifts at exactly the bias rate."""
-    c = deep_merge(cfg, {"sensors": {"gyro_noise_std_degps": 0.0, "gyro_bias_degps": 0.5}})
+    c = deep_merge(cfg, {"sensors": {"gyro_noise_std_degps": 0.0, "gyro_bias_degps": 0.5,
+                                     "pad_calibration_s": 0.0, "gyro_bias_instability_degps": 0.0}})
     imu = Imu(c, noisy=True)
     imu.process(2.0, lambda t: 0.0)
     assert np.degrees(imu.theta_est_rad) == pytest.approx(0.5 * 2.0, rel=0.01)
 
 
 def test_gyro_noise_statistics(cfg):
-    c = deep_merge(cfg, {"sensors": {"gyro_noise_std_degps": 0.3, "gyro_bias_degps": 0.0}})
+    c = deep_merge(cfg, {"sensors": {"gyro_noise_std_degps": 0.3, "gyro_bias_degps": 0.0,
+                                     "pad_calibration_s": 0.0, "gyro_bias_instability_degps": 0.0}})
     imu = Imu(c, noisy=True, rng=np.random.default_rng(0))
     samples = np.degrees([imu.read_gyro(0.0) for _ in range(20000)])
     assert np.mean(samples) == pytest.approx(0.0, abs=0.01)
@@ -78,3 +80,32 @@ def test_quick_sweep_end_to_end(cfg):
     assert (out / "sweep_results.csv").exists()
     assert (out / "m4_sweep_heatmaps.png").exists()
     assert (out / "m4_monte_carlo.png").exists()
+
+
+def test_pad_calibration_removes_bias(cfg):
+    """No bias shift: calibration should measure the bias to within noise / sqrt(N)."""
+    c = deep_merge(cfg, {"sensors": {"gyro_noise_std_degps": 0.1, "gyro_bias_degps": 0.5,
+                                     "pad_calibration_s": 2.0, "gyro_bias_instability_degps": 0.0}})
+    imu = Imu(c, noisy=True, rng=np.random.default_rng(3))
+    n = 2.0 * c["sensors"]["imu_rate_hz"]
+    assert np.degrees(imu.bias_estimate_radps) == pytest.approx(0.5, abs=4 * 0.1 / np.sqrt(n))
+    imu.process(3.0, lambda t: 0.0)  # sitting still for 3 s: almost no drift now
+    assert abs(np.degrees(imu.theta_est_rad)) < 0.05
+
+
+def test_bias_shift_after_calibration_is_not_removed(cfg):
+    """Calibration can't see a bias change that happens after it."""
+    c = deep_merge(cfg, {"sensors": {"gyro_noise_std_degps": 0.0, "gyro_bias_degps": 0.5,
+                                     "pad_calibration_s": 2.0, "gyro_bias_instability_degps": 0.05}})
+    imu = Imu(c, noisy=True, rng=np.random.default_rng(7))
+    residual = imu.bias_flight_radps - imu.bias_estimate_radps
+    assert residual != 0.0
+    imu.process(2.0, lambda t: 0.0)
+    assert np.degrees(imu.theta_est_rad) == pytest.approx(np.degrees(residual) * 2.0, rel=0.01)
+
+
+def test_calibration_study_runs(cfg):
+    small = deep_merge(cfg, {"tuning": {"monte_carlo_runs": 3}})
+    out = sweep.calibration_study(small, workers=2)
+    assert (out / "calibration_study.png").exists()
+    assert "pad calibration" in (out / "summary.txt").read_text()

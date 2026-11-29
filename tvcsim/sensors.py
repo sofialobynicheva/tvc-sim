@@ -12,6 +12,15 @@ Milestone 4: real gyros have
     steadily with time (0.2 deg/s for 3 s = 0.6 deg). The controller holds the ESTIMATE
     at zero, so the TRUE rocket ends up leaning by that much, and a gyro alone can't
     notice. This is why flight computers calibrate the gyro on the pad.
+
+Pad calibration (sensors.pad_calibration_s > 0): before launch the rocket sits still,
+so the true rate is 0 and every gyro reading is pure bias + noise. Averaging N readings
+gives a bias estimate whose noise shrinks like noise / sqrt(N) (2 s at 500 Hz = 1000
+samples -> 0.1 deg/s noise averages down to ~0.003 deg/s). The flight computer subtracts
+that estimate from every in-flight reading.
+What calibration can NOT remove: the bias shifting between calibration and flight
+(temperature change, launch vibration, motor heat). That is `gyro_bias_instability_degps`:
+each flight, the in-flight bias = calibrated bias + a random shift of that size.
 """
 from __future__ import annotations
 
@@ -24,18 +33,36 @@ class Imu:
         sens = cfg["sensors"]
         self.dt_s = 1.0 / sens["imu_rate_hz"]
         self.noise_std_radps = np.radians(sens["gyro_noise_std_degps"]) if noisy else 0.0
-        self.bias_radps = np.radians(sens["gyro_bias_degps"]) if noisy else 0.0
         self.rng = rng if rng is not None else np.random.default_rng(0)
+        # Bias while sitting on the pad, and in flight (pad bias + a random shift).
+        self.bias_pad_radps = np.radians(sens["gyro_bias_degps"]) if noisy else 0.0
+        shift_std = np.radians(sens.get("gyro_bias_instability_degps", 0.0)) if noisy else 0.0
+        shift = self.rng.normal(0.0, shift_std) if shift_std > 0 else 0.0
+        self.bias_flight_radps = self.bias_pad_radps + shift
+        self.bias_estimate_radps = 0.0  # what the flight computer subtracts
+        cal_s = sens.get("pad_calibration_s", 0.0)
+        if cal_s > 0:
+            self.calibrate(cal_s)
         self.n_samples = 0  # sample k is taken at t = k * dt (counting avoids float drift)
         # Before launch the flight computer levels itself on the pad (normally with the
         # accelerometer), so the estimate starts at the true initial tilt.
         self.theta_est_rad = theta0_rad
         self.last_gyro_radps = 0.0
 
-    def read_gyro(self, q_true_radps: float) -> float:
-        """One gyro sample: truth + constant bias + random noise."""
+    def _raw_gyro(self, q_true_radps: float, bias_radps: float) -> float:
+        """What the sensor chip outputs: truth + bias + random noise."""
         noise = self.rng.normal(0.0, self.noise_std_radps) if self.noise_std_radps > 0 else 0.0
-        return q_true_radps + self.bias_radps + noise
+        return q_true_radps + bias_radps + noise
+
+    def calibrate(self, duration_s: float) -> None:
+        """On the pad (true rate = 0): average the readings to estimate the bias."""
+        n = max(1, int(round(duration_s / self.dt_s)))
+        readings = [self._raw_gyro(0.0, self.bias_pad_radps) for _ in range(n)]
+        self.bias_estimate_radps = float(np.mean(readings))
+
+    def read_gyro(self, q_true_radps: float) -> float:
+        """One in-flight gyro sample, with the calibrated bias subtracted."""
+        return self._raw_gyro(q_true_radps, self.bias_flight_radps) - self.bias_estimate_radps
 
     def process(self, t_end_s: float, q_of_t) -> None:
         """Take every IMU sample up to and including t_end, integrating the angle.

@@ -260,3 +260,25 @@ def plot_monte_carlo(stats: list, mc: dict, gains_key, out_dir: Path) -> list[Pa
     axes[1].grid(alpha=0.3)
     axes[1].legend()
     return [_save(fig, out_dir, "m4_monte_carlo.png")]
+
+
+def plot_calibration_study(results: dict, out_dir: Path) -> list[Path]:
+    """Pad calibration: max tilt distribution per case, and true-tilt traces off vs on."""
+    names = list(results)
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+    axes[0].boxplot([[r["max_tilt_deg"] for r in results[n]] for n in names], whis=(5, 95))
+    axes[0].set_xticks(range(1, len(names) + 1), [n.replace(" (", "\n(") for n in names], fontsize=8)
+    axes[0].set_ylabel("Max true tilt during burn (deg)")
+    axes[0].set_title("Same random bad days, three gyro setups (whiskers 5-95%)")
+    axes[0].grid(alpha=0.3, axis="y")
+    for name, col in zip(names[:2], ["tab:red", "tab:blue"]):
+        for r in results[name]:
+            tr = r["trace"]
+            axes[1].plot(tr["t_s"], tr["theta_deg"], color=col, alpha=0.2, lw=0.8)
+        axes[1].plot([], [], color=col, label=name)
+    axes[1].set_xlabel("Time since ignition (s)")
+    axes[1].set_ylabel("True pitch angle θ (deg)")
+    axes[1].set_title("True tilt on every bad day: gyro bias drift vs calibrated")
+    axes[1].grid(alpha=0.3)
+    axes[1].legend()
+    return [_save(fig, out_dir, "calibration_study.png")]

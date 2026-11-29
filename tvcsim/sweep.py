@@ -3,6 +3,7 @@
 Usage (from the repo root):
     python -m tvcsim.sweep            # full sweep + Monte Carlo (about a minute on a laptop)
     python -m tvcsim.sweep --quick    # tiny grid, 10 Monte Carlo runs (smoke test)
+    python -m tvcsim.sweep --calibration-study   # how much pad gyro calibration helps
 
 Step 1, grid sweep: for every Kp x Kd x Ki combination in `tuning:`, fly the nominal
   "bad day" (config `disturbances:`: misaligned motor, wind + gust, noisy and biased gyro)
@@ -55,6 +56,8 @@ def fly(cfg: dict, gains: dict, keep_trace: bool = False) -> dict:
     m = flight_metrics(res, settle_band_deg=cfg["tuning"]["settle_band_deg"])
     m["score"] = score(m, cfg["tuning"])
     m.update(gains)
+    burn = res["t_s"] <= res["burnout_time_s"]
+    m["imu_error_at_burnout_deg"] = float(res["theta_est_deg"][burn][-1] - res["theta_deg"][burn][-1])
     if keep_trace:
         m["trace"] = {k: res[k] for k in ("t_s", "theta_deg", "theta_est_deg", "servo_deg")}
     return m
@@ -98,14 +101,56 @@ def gains_key(g: dict) -> tuple:
     return (round(g["kp"], 6), round(g["ki"], 6), round(g["kd"], 6))
 
 
+def calibration_study(cfg: dict, workers: int | None, gains: dict | None = None) -> Path:
+    """Fly the same random bad days three ways and compare the true tilt:
+    no pad calibration, with pad calibration, and a perfect gyro (the floor)."""
+    gains = gains or {k: cfg["controller"][k] for k in ("kp", "ki", "kd")}
+    days = random_bad_days(cfg, cfg["tuning"]["monte_carlo_runs"])
+    cases = {
+        "no calibration": {"sensors": {"pad_calibration_s": 0.0}},
+        f"pad calibration ({cfg['sensors']['pad_calibration_s']:g} s)":
+            {"sensors": {"pad_calibration_s": max(cfg["sensors"]["pad_calibration_s"], 0.5)}},
+        "perfect gyro (floor)": {"sensors": {"gyro_noise_std_degps": 0.0, "gyro_bias_degps": 0.0,
+                                             "gyro_bias_instability_degps": 0.0,
+                                             "pad_calibration_s": 0.0}},
+    }
+    out = make_output_dir("calibration", cfg)
+    print(f"Calibration study: {len(cases)} cases x {len(days)} random bad days, gains {gains}")
+    results = {}
+    for name, over in cases.items():
+        # Case settings go on top of each day, so they win over the day's random bias.
+        jobs = [(deep_merge(deep_merge(cfg, day), over), gains, True) for day in days]
+        results[name] = run_many(jobs, workers)
+    plots.plot_calibration_study(results, out)
+
+    lines = [f"Gains kp={gains['kp']} ki={gains['ki']} kd={gains['kd']}, {len(days)} random bad days "
+             f"(gyro bias up to +/-{cfg['tuning']['mc_gyro_bias_max_degps']} deg/s, bias shift after "
+             f"calibration {cfg['sensors']['gyro_bias_instability_degps']} deg/s 1-sigma)",
+             "                               median   p95    worst   max tilt (deg)  |  p95 |IMU error| at burnout"]
+    for name, runs in results.items():
+        tilt = np.array([r["max_tilt_deg"] for r in runs])
+        err = np.abs([r["imu_error_at_burnout_deg"] for r in runs])
+        lines.append(f"  {name:28s} {np.median(tilt):6.2f} {np.percentile(tilt, 95):6.2f} "
+                     f"{tilt.max():7.2f}                   |  {np.percentile(err, 95):5.2f}")
+    text = "\n".join(lines)
+    print(text)
+    (out / "summary.txt").write_text(text + "\n")
+    print(f"Saved to {out}")
+    return out
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="PID gain sweep + Monte Carlo")
     parser.add_argument("--config", default=None)
     parser.add_argument("--quick", action="store_true", help="tiny grid, 10 MC runs")
     parser.add_argument("--workers", type=int, default=None, help="parallel processes")
+    parser.add_argument("--calibration-study", action="store_true",
+                        help="compare no / pad / perfect gyro calibration instead of sweeping")
     args = parser.parse_args(argv)
 
     cfg = load_config(args.config)
+    if args.calibration_study:
+        return calibration_study(cfg, args.workers)
     tun = cfg["tuning"]
     if args.quick:
         cfg = deep_merge(cfg, {"tuning": {"kp_grid": [0.5, 1.2], "kd_grid": [0.1, 0.25],

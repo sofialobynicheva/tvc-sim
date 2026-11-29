@@ -72,6 +72,21 @@ you may want to change. Placeholder numbers are marked `TODO` in `config/rocket.
 - **Stability margin, in plain language:** margin = (CP − CG) / diameter. The CP is where the sideways air push acts; the CG is the balance point. If the push acts *behind* the balance point (positive margin), it straightens the rocket out like the feathers on a dart. If it acts *in front* (negative margin), any small angle grows and the rocket wants to flip. Model rockets without TVC aim for +1 to +2 calibers. A TVC rocket can fly at a negative margin, but the gimbal then has to fight the air as well as the disturbances. How hard depends on speed squared, so it's hardest right before burnout.
 - **Effect on results:** wind now matters much more. The nominal bad-day max tilt with the starting gains went from **0.52° to 1.23°**, and the gimbal swings to −1.8° during the gust. Without control, the 3°-tilted rocket now reaches only 64 m (it reached 136 m with drag-only aero). The M2/M3/M4-disturbed plot snapshots were regenerated.
 
+## After M4, part 2: pad gyro calibration
+- **What it does** (`sensors.pad_calibration_s`, default 2 s; 0 turns it off): before launch the rocket is still, so every gyro reading is pure bias + noise. The flight computer averages 1000 readings (2 s at 500 Hz) and subtracts that average from every in-flight reading. Noise in the estimate shrinks like σ/√N, so 0.1 °/s of noise averages down to about 0.003 °/s.
+- **What it can't remove:** the bias *shifting* between calibration and flight (temperature, launch vibration, motor heat). I added `sensors.gyro_bias_instability_degps` (placeholder 0.02 °/s, 1σ). Each flight draws a random shift of that size, which calibration can't see. Without this term calibration would look unrealistically perfect. Check your IMU's datasheet ("bias stability" or "turn-on to turn-on bias"), and re-measure on your real board if you can.
+- **Calibration is now on by default**, because real flight software does it, so all `disturbed` runs and sweeps include it.
+- **Result** (`python -m tvcsim.sweep --calibration-study`; starting gains 0.8/0.3/0.15, the same 50 random bad days with gyro bias up to ±0.5 °/s):
+
+  | gyro setup | median max tilt | p95 max tilt | worst | p95 IMU error at burnout |
+  |---|---|---|---|---|
+  | no calibration | 1.32° | **2.62°** | 2.71° | 1.60° |
+  | pad calibration (2 s) | 1.00° | **2.01°** | 2.25° | 0.13° |
+  | perfect gyro (floor) | 1.03° | 1.99° | 2.26° | 0.01° |
+
+  Calibration removes about **0.6° from the 95th-percentile tilt (−23%)** and about **92% of the attitude-estimate error**. That brings the controller essentially to the perfect-gyro floor. The 1.8° worst case you remembered came from the old drag-only aero. With the new normal force the same no-calibration case measures 2.62°, so the fair comparison is 2.62° → 2.01°.
+- **What's left is wind, gusts and misalignment**, which the gains *can* affect. That makes the part 3 re-sweep more meaningful than the old one, where bias dominated.
+
 ## How to run
 ```
 .venv/bin/python -m pytest                    # all tests (~20 s)
@@ -80,4 +95,5 @@ you may want to change. Placeholder numbers are marked `TODO` in `config/rocket.
 .venv/bin/python -m tvcsim.sim tvc            # M3
 .venv/bin/python -m tvcsim.sim disturbed      # M4: one bad-day flight
 .venv/bin/python -m tvcsim.sweep              # M4: gain sweep + Monte Carlo (--quick for a smoke test)
+.venv/bin/python -m tvcsim.sweep --calibration-study   # pad gyro calibration: off vs on vs perfect
 ```
