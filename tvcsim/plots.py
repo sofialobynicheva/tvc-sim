@@ -301,3 +301,148 @@ def plot_calibration_study(results: dict, out_dir: Path) -> list[Path]:
     axes[1].grid(alpha=0.3)
     axes[1].legend()
     return [_save(fig, out_dir, "calibration_study.png")]
+
+
+# ======================================================================================
+# Milestone 5: 3D
+# ======================================================================================
+def plot_3d_attitude(runs: list, labels: list, out_dir: Path) -> list[Path]:
+    """Per run: tilt about body x / body y (true + IMU estimate), gimbal both axes."""
+    t_burn = runs[0]["burnout_time_s"]
+    t_max = t_burn + 0.5
+    fig, axes = plt.subplots(3, len(runs), figsize=(6.5 * len(runs), 10), sharex=True, squeeze=False)
+    for c, (r, lab) in enumerate(zip(runs, labels)):
+        win = r["t_s"] <= t_max
+        ax = axes[0][c]
+        ax.plot(r["t_s"], r["tilt_x_deg"], color="tab:blue", label="tilt about body x")
+        ax.plot(r["t_s"], r["est_tilt_x"], color="tab:blue", ls=":", label="  IMU estimate")
+        ax.plot(r["t_s"], r["tilt_y_deg"], color="tab:orange", label="tilt about body y")
+        ax.plot(r["t_s"], r["est_tilt_y"], color="tab:orange", ls=":", label="  IMU estimate")
+        ax.plot(r["t_s"], r["tilt_total_deg"], color="k", lw=0.8, label="total tilt from vertical")
+        ax.set_ylabel("Tilt (deg)")
+        ax.set_title(lab)
+        _fit_ylim(ax, r["tilt_x_deg"][win], r["tilt_y_deg"][win], r["tilt_total_deg"][win])
+        for k, (axis, col) in enumerate([("x", "tab:blue"), ("y", "tab:orange")]):
+            ax = axes[1][c]
+            ax.step(r["t_s"], r[f"cmd_{axis}"], where="post", color=col, alpha=0.35, lw=1,
+                    label=f"command about {axis}")
+            ax.plot(r["t_s"], r[f"servo_{axis}"], color=col, label=f"actual about {axis}")
+        axes[1][c].set_ylabel("Gimbal (deg)")
+        _fit_ylim(axes[1][c], r["servo_x"][win], r["servo_y"][win], r["cmd_x"][win], r["cmd_y"][win])
+        ax = axes[2][c]
+        for k, (name, col) in enumerate([("x", "tab:blue"), ("y", "tab:orange"), ("z (roll)", "tab:green")]):
+            ax.plot(r["t_s"], r["omega_degps"][:, k], color=col, label=f"body rate {name}")
+        ax.set_ylabel("Body rate (deg/s)")
+        ax.set_xlabel("Time since ignition (s)")
+        _fit_ylim(ax, r["omega_degps"][win])
+        for a in axes[:, c]:
+            a.axvline(t_burn, color="gray", ls="--", lw=0.8)
+            a.grid(alpha=0.3)
+            a.legend(fontsize=7, loc="upper right")
+            a.set_xlim(0, t_max)
+    fig.suptitle("3D TVC: two gimbal axes, each with its own PID (dashed line = burnout)")
+    return [_save(fig, out_dir, "m5_attitude.png")]
+
+
+def plot_3d_trajectory(runs: list, labels: list, out_dir: Path) -> list[Path]:
+    """3D flight path plus the ground track seen from above."""
+    fig = plt.figure(figsize=(14, 6.5))
+    ax = fig.add_subplot(1, 2, 1, projection="3d")
+    ax2 = fig.add_subplot(1, 2, 2)
+    cols = ["tab:blue", "tab:red", "tab:green"]
+    for r, lab, col in zip(runs, labels, cols):
+        ax.plot(r["x_m"], r["y_m"], r["z_m"], color=col, label=lab)
+        burn = r["t_s"] <= r["burnout_time_s"]
+        ax.scatter(r["x_m"][burn][-1], r["y_m"][burn][-1], r["z_m"][burn][-1], color=col, s=15)
+        ax2.plot(r["x_m"], r["y_m"], color=col, label=lab)
+        ax2.plot(r["x_m"][-1], r["y_m"][-1], "x", color=col, ms=8)
+        if r["disturbances"]:
+            w = r["wind"][np.argmax(np.linalg.norm(r["wind"], axis=1))]
+            ax2.annotate("", xy=(w[0] * 2, w[1] * 2), xytext=(0, 0),
+                         arrowprops=dict(arrowstyle="->", color="tab:cyan", lw=2))
+            ax2.text(w[0] * 2, w[1] * 2, " wind", color="tab:cyan")
+    span = max(max(np.max(np.abs(r["x_m"])), np.max(np.abs(r["y_m"]))) for r in runs) + 2
+    ax.set_xlim(-span, span)
+    ax.set_ylim(-span, span)
+    ax.set_xlabel("x east (m)")
+    ax.set_ylabel("y north (m)")
+    ax.set_zlabel("altitude (m)")
+    ax.set_title("3D flight path (dot = burnout)")
+    ax.legend(fontsize=8)
+    ax2.set_aspect("equal", adjustable="datalim")
+    ax2.axhline(0, color="gray", lw=0.5)
+    ax2.axvline(0, color="gray", lw=0.5)
+    ax2.set_xlabel("x east (m)")
+    ax2.set_ylabel("y north (m)")
+    ax2.set_title("Ground track from above (x = landing point)")
+    ax2.grid(alpha=0.3)
+    ax2.legend(fontsize=8)
+    return [_save(fig, out_dir, "m5_trajectory.png")]
+
+
+def animate_3d(res: dict, out_dir: Path, title: str = "", fps: int = 20,
+               rocket_scale: float = 15.0, tilt_exaggeration: float = 5.0) -> Path:
+    """Simple GIF: the rocket as a line (body) + red line (thrust), with its trail.
+
+    A 0.8 m rocket is invisible on a 140 m flight, so it's drawn rocket_scale times longer.
+    Tilts of a degree or two would look perfectly vertical, so the drawn attitude is
+    exaggerated tilt_exaggeration times (the path itself is to scale). Both are stated in
+    the title.
+    """
+    from matplotlib.animation import FuncAnimation, PillowWriter
+    from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
+    from .dynamics3d import EZ, quat_to_matrix, thrust_direction_body
+
+    t = res["t_s"]
+    # Show until apogee + 1 s (the descent is uncontrolled and long).
+    t_stop = t[np.argmax(res["z_m"])] + 1.0
+    frames = np.searchsorted(t, np.arange(0.0, min(t_stop, t[-1]), 1.0 / fps))
+    L = 0.8 * rocket_scale
+    shown = slice(0, frames[-1] + 1)
+    span_xy = max(np.max(np.abs(res["x_m"][shown])), np.max(np.abs(res["y_m"][shown])), 5.0) + 0.6 * L
+
+    fig = plt.figure(figsize=(6, 8))
+    ax = fig.add_subplot(projection="3d")
+    ax.set_box_aspect((1, 1, 2))  # tall box: the flight is mostly vertical
+    trail, = ax.plot([], [], [], color="tab:blue", lw=1)
+    body, = ax.plot([], [], [], color="k", lw=3)
+    flame, = ax.plot([], [], [], color="tab:red", lw=2)
+    label = ax.text2D(0.02, 0.95, "", transform=ax.transAxes, fontsize=9)
+    ax.set_xlim(-span_xy, span_xy)
+    ax.set_ylim(-span_xy, span_xy)
+    ax.set_zlim(0, np.max(res["z_m"][shown]) + 0.6 * L)
+    ax.set_xlabel("x east (m)")
+    ax.set_ylabel("y north (m)")
+    ax.set_zlabel("altitude (m)")
+    ax.set_title(f"{title}\n(rocket drawn {rocket_scale:g}x longer, tilt exaggerated "
+                 f"{tilt_exaggeration:g}x)", fontsize=9)
+
+    def exaggerate(q):
+        nose = quat_to_matrix(q) @ EZ
+        horiz = nose[:2] * tilt_exaggeration
+        v = np.array([horiz[0], horiz[1], nose[2]])
+        return v / np.linalg.norm(v)
+
+    def update(k):
+        p = np.array([res["x_m"][k], res["y_m"][k], res["z_m"][k]])
+        nose = exaggerate(res["q"][k])
+        a, b = p - 0.5 * L * nose, p + 0.5 * L * nose
+        body.set_data_3d([a[0], b[0]], [a[1], b[1]], [a[2], b[2]])
+        if res["thrust_N"][k] > 0:
+            d = quat_to_matrix(res["q"][k]) @ thrust_direction_body(
+                np.radians(res["servo_x"][k]) * tilt_exaggeration,
+                np.radians(res["servo_y"][k]) * tilt_exaggeration)
+            f = a - d * L * 0.4 * res["thrust_N"][k] / 25.0
+            flame.set_data_3d([a[0], f[0]], [a[1], f[1]], [a[2], f[2]])
+        else:
+            flame.set_data_3d([], [], [])
+        trail.set_data_3d(res["x_m"][:k + 1], res["y_m"][:k + 1], res["z_m"][:k + 1])
+        label.set_text(f"t = {t[k]:4.1f} s   alt {res['z_m'][k]:5.1f} m   "
+                       f"tilt {res['tilt_total_deg'][k]:4.2f}°")
+        return body, flame, trail, label
+
+    anim = FuncAnimation(fig, update, frames=frames, blit=False)
+    path = Path(out_dir) / "m5_animation.gif"
+    anim.save(path, writer=PillowWriter(fps=fps), dpi=90)
+    plt.close(fig)
+    return path

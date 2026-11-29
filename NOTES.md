@@ -98,13 +98,34 @@ you may want to change. Placeholder numbers are marked `TODO` in `config/rocket.
 - `config/rocket.yaml` gains are **still 0.8 / 0.3 / 0.15**, as you asked. The recommendation lives only in `recommended_gains.yaml`.
 - Full sweep time: ~3.5 min on 11 cores (1120 grid flights + 1300 Monte Carlo flights).
 
+## Milestone 5: 3D
+- **New files:** `tvcsim/dynamics3d.py` (quaternions, 3D forces, Euler's equations) and `tvcsim/sim3d.py` (the loop, plots, animation), plus `Imu3D` in `sensors.py`. The 2D code is untouched, and the sweep and Monte Carlo are still 2D.
+- **Frames:** world x = east (the 2D sim's downrange), y = north, z = up. Body z = the long axis pointing at the nose. **A quaternion stores the attitude** instead of angles, because pitch/yaw/roll angles hit gimbal lock exactly when the rocket points straight up.
+- **Rotation:** Euler's equations `I·ω̇ = τ − ω × (I·ω)` with `I = diag(I_lat, I_lat, I_roll)`. Roll inertia is the dry value plus the motor treated as a solid cylinder. As in 2D, the dI/dt term from the burning motor is left out.
+- **Roll ("simply modeled"):** roll inertia and gyroscopic coupling are included, but nothing creates a roll torque (no fin cant, thrust through the axis), so roll rate stays 0. There's no roll control.
+- **Two-axis gimbal:** angles about body x and body y. Thrust direction in the body frame is `(−sin δy, sin δx, √(1 − sin²δx − sin²δy))`. The limits are square (each axis ±5° independently, like two separate servos). δy is exactly the 2D gimbal angle.
+- **Controller:** two independent PIDs, one per body axis, each fed the tilt about its own axis measured in the body frame, so it stays correct at any roll angle. They use the same gains. Two independent loops are standard for model TVC near vertical with no roll.
+- **3D gyro:** each axis has its own noise; the bias has the configured size with a random sign per axis. There's pad calibration plus a post-calibration shift, and the attitude estimate integrates the quaternion at 500 Hz.
+- **New 3D-only config:** `disturbances.wind_direction_deg` (45°, blowing toward the north-east) and `thrust_misalignment_direction_deg` (30°). The 2D sim ignores both.
+- **Validation:** confined to the x-z plane (tilt only about y, wind toward +x, misalignment about y, no gyro errors), the 3D sim matches the 2D sim to **< 0.0001°**, both from a tilted start and on a disturbed day. Torque-free tumbling conserves world-frame angular momentum to 1e-8. These are tests in `tests/test_m5_3d.py`.
+- **Results (placeholder rocket):**
+
+  | run | starting gains 0.8 / 0.3 / 0.15 | recommended 1.0 / 5.0 / 0.3 |
+  |---|---|---|
+  | starts tilted (2°, 3°), perfect day | back under 0.5° by ~0.45 s, tilt at burnout 0.07° | tilt at burnout 0.10° |
+  | 3D bad day (wind to NE, misalignment 30°) | max tilt **1.33°** | max tilt **0.37°** |
+- **Landing points aren't meaningful yet:** after burnout the placeholder rocket is aerodynamically unstable (margin −0.54) and starts tumbling, so where it comes down depends on how it tumbles. In reality a parachute would deploy around apogee. Recovery isn't in the plan.
+- **Animation** (`m5_animation.gif`, ~0.9 MB): the rocket is drawn 15× longer than it is, its tilt is exaggerated 5×, and the red line shows the thrust direction (also exaggerated). Without the exaggeration a 0.8 m rocket at 1° tilt on a 140 m flight looks like a dot. The flight path itself is to scale. It runs from ignition to 1 s past apogee.
+- **Speed:** a 3D flight to the ground takes ~1.5 s, and the GIF takes ~10 s to render.
+
 ## How to run
 ```
-.venv/bin/python -m pytest                    # all tests (~20 s)
+.venv/bin/python -m pytest                    # all tests (~35 s)
 .venv/bin/python -m tvcsim.sim vertical       # M1
 .venv/bin/python -m tvcsim.sim openloop       # M2
 .venv/bin/python -m tvcsim.sim tvc            # M3
 .venv/bin/python -m tvcsim.sim disturbed      # M4: one bad-day flight
 .venv/bin/python -m tvcsim.sweep              # M4: gain sweep + Monte Carlo (--quick for a smoke test)
 .venv/bin/python -m tvcsim.sweep --calibration-study [--gains 1.0,5.0,0.3]   # pad calibration: off / on / perfect
+.venv/bin/python -m tvcsim.sim3d [--gains 1.0,5.0,0.3] [--no-animation]       # M5: 3D plots + GIF
 ```

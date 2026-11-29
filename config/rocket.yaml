@@ -78,6 +78,9 @@ disturbances:
   gust_start_s: 1.0
   gust_duration_s: 0.5
   random_seed: 1                 # makes the gyro noise repeatable
+  # 3D only (Milestone 5). The 2D sim puts everything in its single plane and ignores these.
+  wind_direction_deg: 45.0       # direction the wind blows TOWARD: 0 = +x (east), 90 = +y (north)
+  thrust_misalignment_direction_deg: 30.0  # 0 = tilts thrust like a 2D +gimbal (about body y)
 
 # Milestone 4: gain sweep and Monte Carlo (python -m tvcsim.sweep)
 tuning:

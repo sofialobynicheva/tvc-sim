@@ -1,0 +1,4 @@
+Gains kp=0.8 ki=0.3 kd=0.15 (both axes)
+3D bad day: wind 2.0 m/s + 3.0 m/s gust toward 45.0 deg, misalignment 0.5 deg toward 30.0 deg, noisy gyro (calibrated)
+  starts tilted (2, 3) deg  : max tilt 3.61 deg, tilt at burnout 0.07 deg, saturated 0%, apogee 139 m, lands at (7.6, -15.5) m
+  3D bad day                : max tilt 1.33 deg, tilt at burnout 0.12 deg, saturated 0%, apogee 136 m, lands at (9.4, 34.9) m

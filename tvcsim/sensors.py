@@ -74,3 +74,50 @@ class Imu:
             self.theta_est_rad += gyro * self.dt_s
             self.last_gyro_radps = gyro
             self.n_samples += 1
+
+
+class Imu3D:
+    """Milestone 5: three-axis gyro + quaternion attitude estimate.
+
+    Same error model as Imu (noise, bias, pad calibration, bias shift), applied
+    independently to each axis. Each gyro sample is a small rotation omega * dt; the
+    estimate is updated by multiplying it on: q_est <- q_est (x) rotation(omega * dt).
+    """
+
+    def __init__(self, cfg: dict, q0: np.ndarray, noisy: bool = False,
+                 rng: np.random.Generator | None = None):
+        sens = cfg["sensors"]
+        self.dt_s = 1.0 / sens["imu_rate_hz"]
+        self.rng = rng if rng is not None else np.random.default_rng(0)
+        self.noise_std_radps = np.radians(sens["gyro_noise_std_degps"]) if noisy else 0.0
+        # The bias differs per axis on a real chip; each axis gets the configured size with
+        # a random sign, so the 3D runs aren't all tilting the same diagonal way.
+        mag = np.radians(sens["gyro_bias_degps"]) if noisy else 0.0
+        self.bias_pad = mag * self.rng.choice([-1.0, 1.0], size=3)
+        shift_std = np.radians(sens.get("gyro_bias_instability_degps", 0.0)) if noisy else 0.0
+        shift = self.rng.normal(0.0, shift_std, size=3) if shift_std > 0 else np.zeros(3)
+        self.bias_flight = self.bias_pad + shift
+        self.bias_estimate = np.zeros(3)
+        cal_s = sens.get("pad_calibration_s", 0.0)
+        if cal_s > 0 and noisy:
+            n = max(1, int(round(cal_s / self.dt_s)))
+            samples = self.bias_pad + self.rng.normal(0.0, self.noise_std_radps, size=(n, 3)) \
+                if self.noise_std_radps > 0 else np.tile(self.bias_pad, (n, 1))
+            self.bias_estimate = samples.mean(axis=0)
+        self.q_est = np.array(q0, dtype=float)
+        self.last_gyro = np.zeros(3)
+        self.n_samples = 0
+
+    def read_gyro(self, w_true: np.ndarray) -> np.ndarray:
+        noise = self.rng.normal(0.0, self.noise_std_radps, size=3) if self.noise_std_radps > 0 \
+            else np.zeros(3)
+        return w_true + self.bias_flight + noise - self.bias_estimate
+
+    def process(self, t_end_s: float, w_of_t) -> None:
+        from .dynamics3d import quat_from_rotvec, quat_mul  # avoid a circular import
+        while self.n_samples * self.dt_s <= t_end_s + 1e-12:
+            gyro = self.read_gyro(w_of_t(self.n_samples * self.dt_s))
+            self.q_est = quat_mul(self.q_est, quat_from_rotvec(gyro * self.dt_s))
+            self.q_est /= np.linalg.norm(self.q_est)
+            self.last_gyro = gyro
+            self.n_samples += 1
