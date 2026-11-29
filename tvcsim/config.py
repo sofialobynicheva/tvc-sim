@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = REPO_ROOT / "config" / "rocket.yaml"
 
 # Sections that must exist. Each later milestone adds to this list.
-REQUIRED_SECTIONS = ["rocket", "motor", "environment", "sim"]
+REQUIRED_SECTIONS = ["rocket", "motor", "tvc", "environment", "sim"]
 
 
 def deep_merge(base: dict, overrides: dict) -> dict:

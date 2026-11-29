@@ -19,3 +19,12 @@ you may want to change. Placeholder numbers are marked `TODO` in `config/rocket.
 - **Launch pad:** while the thrust is below the weight, the pad holds the rocket still. With no launch rail, the rocket just sits there until the thrust exceeds its weight.
 - **No parachute:** the 1D flight runs from ignition until the rocket hits the ground, so the descent is ballistic. Recovery isn't in the plan.
 - **Sanity check result (placeholder numbers):** apogee is 141 m (175 m without drag), max velocity is 38.5 m/s at burnout, and peak acceleration is 2.7 g. That's reasonable for an F motor on a 0.7 kg rocket.
+
+## Milestone 2: 2D pitch plane
+- **Coordinates:** x is downrange, z is up. θ is the tilt from vertical, positive toward +x. q = dθ/dt.
+- **Gimbal sign:** a *positive* gimbal angle turns the nose toward *positive* θ. The controller in M3 uses the same convention.
+- **Placeholder mass properties:** dry pitch inertia 0.035 kg·m² (about what a uniform 0.8 m, 0.6 kg tube gives), gimbal pivot 0.70 m from the nose. That puts it about 0.21 m behind the liftoff CG. The total inertia includes the motor, treated as a uniform rod and added with the parallel axis theorem, so the inertia and CG both change as the propellant burns.
+- **Aerodynamics (a simplification you should know about):** the plan lists only drag, so drag is the only aero force. It acts opposite the rocket's velocity *through the air* and is applied at the **center of pressure** (`rocket.cp_from_nose_m`), so it makes a torque whenever the rocket flies at an angle of attack. I put the placeholder CP *ahead* of the CG (0.35 m), as for a finless TVC rocket, which makes it slightly aerodynamically unstable. A real body also produces a *normal (lift) force* that is usually larger than this drag-at-an-angle effect. I left that out because it isn't in the plan. Adding a `CNα` term would be a small change if you want it.
+- **Also not modeled:** jet damping (a small stabilizing effect from the exhaust carrying away angular momentum), aerodynamic pitch damping, and wind. Wind arrives in M4; the code path for it already exists.
+- **Launch pad:** the rocket is held still (rotation included) until the thrust exceeds its weight. There's no launch rail.
+- **Open-loop result:** with the gimbal at 0° it flies straight up and matches the 1D sim exactly. Even 0.25° frozen for the whole burn makes it tumble, so it lands 85 m downrange after reaching only 47 m. That's the "why TVC" plot.

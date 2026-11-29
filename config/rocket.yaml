@@ -12,11 +12,23 @@ rocket:
   diameter_m: 0.076            # TODO: body tube outer diameter (sets the drag reference area)
   dry_cg_from_nose_m: 0.45     # TODO: CG WITHOUT the motor, from Fusion
   drag_coefficient: 0.50       # TODO: rough estimate; 0.4-0.75 is typical for model rockets
+  # Moments of inertia of the DRY rocket about its own dry CG (Fusion: Inspect -> Properties,
+  # "Moment of inertia at center of mass"). Pitch and yaw are equal for a round rocket.
+  pitch_inertia_dry_kgm2: 0.035  # TODO: about a sideways axis (pitch/yaw)
+  roll_inertia_dry_kgm2: 0.0005  # TODO: about the long axis (not used until 3D)
+  # Center of pressure: where aerodynamic forces act. A finless TVC rocket usually has its
+  # CP AHEAD of the CG (aerodynamically unstable), which is why it needs TVC at all.
+  cp_from_nose_m: 0.35           # TODO: get from OpenRocket, or the Barrowman equations
 
 motor:
   eng_file: motors/PLACEHOLDER_F15.eng   # TODO: real .eng file from thrustcurve.org
   # Where the motor's own CG sits in the rocket (the center of the motor casing).
   motor_cg_from_nose_m: 0.743  # TODO: measure in Fusion with the motor inserted
+
+tvc:
+  # The gimbal pivot is where the thrust line rotates. Its distance behind the CG is the lever
+  # arm that turns a gimbal angle into a pitching torque.
+  gimbal_pivot_from_nose_m: 0.70 # TODO: from your TVC mount CAD
 
 environment:
   gravity_mps2: 9.81

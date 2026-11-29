@@ -46,3 +46,37 @@ def plot_vertical(res: dict, out_dir: Path) -> list[Path]:
         ax.grid(alpha=0.3)
     axes[0].set_title(f"1D vertical flight: {res['motor_name']} (dashed line = burnout)")
     return [_save(fig, out_dir, "m1_vertical_flight.png")]
+
+
+def plot_open_loop(runs: list, out_dir: Path) -> list[Path]:
+    """Milestone 2: pitch angle, pitch rate, and trajectory for several frozen gimbal angles."""
+    fig, axes = plt.subplots(2, 1, figsize=(8, 7), sharex=True)
+    for r in runs:
+        label = f"gimbal {r['gimbal_deg']:g}°"
+        axes[0].plot(r["t_s"], r["theta_deg"], label=label)
+        axes[1].plot(r["t_s"], r["q_degps"], label=label)
+    axes[0].set_ylabel("Pitch angle θ (deg from vertical)")
+    axes[1].set_ylabel("Pitch rate q (deg/s)")
+    axes[1].set_xlabel("Time since ignition (s)")
+    axes[0].axhline(90, color="gray", ls=":", lw=0.8)
+    axes[0].text(0.05, 92, "horizontal", color="gray", fontsize=8)
+    for ax in axes:
+        ax.axvline(runs[0]["burnout_time_s"], color="gray", ls="--", lw=0.8)
+        ax.grid(alpha=0.3)
+    axes[0].legend()
+    axes[0].set_title("Open loop (no control): a tiny fixed gimbal angle tips the rocket over")
+    p1 = _save(fig, out_dir, "m2_openloop_attitude.png")
+
+    fig, ax = plt.subplots(figsize=(8, 7))
+    for r in runs:
+        ax.plot(r["x_m"], r["z_m"], label=f"gimbal {r['gimbal_deg']:g}°")
+        burn = r["t_s"] <= r["burnout_time_s"]
+        ax.plot(r["x_m"][burn][-1], r["z_m"][burn][-1], "k.", ms=6)
+    ax.set_xlabel("Downrange x (m)")
+    ax.set_ylabel("Altitude z (m)")
+    ax.set_aspect("equal", adjustable="datalim")
+    ax.grid(alpha=0.3)
+    ax.legend()
+    ax.set_title("Trajectories (black dot = burnout)")
+    p2 = _save(fig, out_dir, "m2_openloop_trajectory.png")
+    return [p1, p2]

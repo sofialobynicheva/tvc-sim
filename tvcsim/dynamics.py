@@ -63,3 +63,92 @@ def vertical_derivatives(t_s: float, state: np.ndarray, cfg: dict, motor: Motor)
     if on_pad:
         return np.array([0.0, 0.0])
     return np.array([vz, az])
+
+
+# ======================================================================================
+# Milestone 2: 2D flight in the pitch plane
+# ======================================================================================
+# World frame: x = horizontal (downrange), z = up.
+# Pitch angle theta = tilt of the rocket's nose away from vertical, positive toward +x.
+#   body axis (tail -> nose):   b = ( sin(theta), cos(theta) )
+#   body "sideways" axis:       n = ( cos(theta), -sin(theta) )   (= +x when vertical)
+# State: [x, z, vx, vz, theta, q]   with q = d(theta)/dt, the pitch rate (rad/s).
+#
+# Rotation (Newton's 2nd law for spinning):  I * dq/dt = torque about the CG.
+# A force F applied at a point that sits `a` meters FORWARD of the CG along the body axis
+# makes torque  a * F_n  (F_n = sideways part of the force). A sideways push at the nose
+# turns the nose that way; a sideways push at the tail turns the nose the other way.
+#
+# Gimbal sign convention: a POSITIVE gimbal angle tilts the thrust so the nose turns toward
+# POSITIVE theta. (The thrust's sideways part is -T*sin(delta) along n, applied at the
+# pivot, which is L behind the CG: torque = (-L) * (-T sin delta) = +L T sin delta.)
+
+def pitch_mass_properties(cfg: dict, motor: Motor, t_s: float) -> dict:
+    """Mass, CG, and pitch moment of inertia about the CURRENT CG at time t.
+
+    Parallel axis theorem: a piece's inertia about some other point = its own inertia
+    + its mass * (distance between the points)^2. The motor is treated as a uniform rod.
+    """
+    mp = mass_properties(cfg, motor, t_s)
+    x_cg = mp["cg_from_nose_m"]
+    m_dry = cfg["rocket"]["dry_mass_kg"]
+    d_dry = cfg["rocket"]["dry_cg_from_nose_m"] - x_cg
+    m_mot = motor.mass(t_s)
+    d_mot = cfg["motor"]["motor_cg_from_nose_m"] - x_cg
+    inertia = (cfg["rocket"]["pitch_inertia_dry_kgm2"] + m_dry * d_dry ** 2
+               + m_mot * motor.length_m ** 2 / 12.0 + m_mot * d_mot ** 2)
+    mp["pitch_inertia_kgm2"] = inertia
+    return mp
+
+
+def planar_forces(t_s: float, state: np.ndarray, cfg: dict, motor: Motor,
+                  gimbal_rad: float, wind_x_mps: float = 0.0) -> dict:
+    """All forces (N, world frame) and the pitching torque (N*m) on the rocket right now.
+
+    gimbal_rad: ACTUAL thrust angle relative to the body axis (servo angle + any misalignment).
+    wind_x_mps: horizontal wind speed (moving air), positive toward +x.
+    """
+    x, z, vx, vz, theta, q = state
+    g = cfg["environment"]["gravity_mps2"]
+    mp = pitch_mass_properties(cfg, motor, t_s)
+    m, x_cg = mp["mass_kg"], mp["cg_from_nose_m"]
+
+    b = np.array([np.sin(theta), np.cos(theta)])
+    n = np.array([np.cos(theta), -np.sin(theta)])
+
+    # Thrust: mostly along the body, tilted by the gimbal angle. Acts at the gimbal pivot.
+    T = motor.thrust(t_s)
+    F_thrust = T * (np.cos(gimbal_rad) * b - np.sin(gimbal_rad) * n)
+    a_pivot = x_cg - cfg["tvc"]["gimbal_pivot_from_nose_m"]  # negative: pivot is behind CG
+    torque_thrust = a_pivot * np.dot(F_thrust, n)
+
+    # Gravity: acts at the CG, so it makes no torque.
+    F_grav = np.array([0.0, -m * g])
+
+    # Drag: opposes the rocket's motion THROUGH THE AIR (so wind matters), acts at the CP.
+    v_air = np.array([vx - wind_x_mps, vz])
+    speed = np.linalg.norm(v_air)
+    F_drag = -drag_force_N(cfg, speed) * v_air / speed if speed > 1e-9 else np.zeros(2)
+    a_cp = x_cg - cfg["rocket"]["cp_from_nose_m"]  # positive: CP ahead of CG (unstable)
+    torque_drag = a_cp * np.dot(F_drag, n)
+
+    return {"F_total": F_thrust + F_grav + F_drag, "torque": torque_thrust + torque_drag,
+            "F_thrust": F_thrust, "F_drag": F_drag, "thrust_N": T, "mass_kg": m,
+            "inertia_kgm2": mp["pitch_inertia_kgm2"], "cg_from_nose_m": x_cg}
+
+
+def planar_derivatives(t_s: float, state: np.ndarray, cfg: dict, motor: Motor,
+                       gimbal_rad: float, wind_x_mps: float = 0.0) -> np.ndarray:
+    """d/dt [x, z, vx, vz, theta, q]."""
+    x, z, vx, vz, theta, q = state
+    f = planar_forces(t_s, state, cfg, motor, gimbal_rad, wind_x_mps)
+
+    # On the pad: held still (no rotation either) until thrust lifts it.
+    on_pad = (z <= cfg["environment"]["launch_altitude_m"] and vz <= 0.0
+              and f["F_total"][1] <= 0.0 and t_s < motor.burn_time_s)
+    if on_pad:
+        return np.zeros(6)
+
+    ax, az = f["F_total"] / f["mass_kg"]
+    dq = f["torque"] / f["inertia_kgm2"]
+    return np.array([vx, vz, ax, az, q, dq])
