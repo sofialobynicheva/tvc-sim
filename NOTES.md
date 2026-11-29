@@ -40,3 +40,35 @@ you may want to change. Placeholder numbers are marked `TODO` in `config/rocket.
 - **Extra test case (my addition):** "starts vertical, stays vertical" is a flat line if nothing disturbs the rocket. So I also run a case where it starts on a stand tilted 3°, which shows the controller actually correcting. I added no new physics for it, only an initial condition.
 - **What you'll see:** a small limit cycle (±0.1° gimbal, ±0.5 °/s) after the rocket settles. That comes from the servo deadband, and real TVC rockets show it too.
 - **Open-loop comparison:** with the 3° tilt and the gimbal centered, the rocket turns *away* from its velocity (CP ahead of CG) and lands 34 m on the *other* side. That's the aero instability at work, and it's another reason to fill in a real CP.
+
+## Milestone 4: disturbances and tuning
+- **Disturbances** (config `disturbances:` and `sensors:`; only used by `disturbed` runs and the sweep, so `tvc` stays the perfect-day Milestone 3 run):
+  - *Wind:* horizontal, the same at every altitude: a steady wind plus one smooth "1 − cosine" gust (the standard gust shape in aircraft design). Placeholder: 2 m/s steady + a 3 m/s gust at t = 1.0 s lasting 0.5 s. Wind only matters through drag at the CP (see the M2 aero note), so it's probably *under*-modeled.
+  - *Thrust misalignment:* a fixed angle added to the actual thrust direction (0.5°). The controller can't see it directly.
+  - *Gyro:* white noise (0.1 °/s per sample) plus a constant bias (0.2 °/s). There is a fixed seed, so runs repeat exactly.
+- **What disturbances teach (placeholder numbers):** the misalignment and the gust are easy for the controller. The **gyro bias is what limits accuracy**. Integrated, it becomes an angle error that grows steadily (0.2 °/s × 3.4 s ≈ 0.7°). The controller holds its *estimate* at zero, so the real rocket leans by that amount, and no choice of gains can fix it. In the Monte Carlo the 95th-percentile max tilt is about 1.75–1.85° for *every* candidate, almost all of it from bias. The fixes are better on-pad gyro calibration, or fusing the accelerometer or another sensor (not in the plan).
+- **Settling time** is measured on the controller's *estimate*: the last time it was outside ±0.5° during the burn. The true tilt also contains bias drift that the gains can't affect.
+- **Sweep score** (weights in `tuning:`): `max tilt + 1.0×settling time + 10×saturation fraction + 0.5×RMS gimbal`. Gain sets that pin the gimbal for more than 5% of the burn are rejected. These weights are judgment calls. Changing them changes which gains win.
+- **Robustness to the servo (an important change I made along the way):** my first sweep scored only the nominal bad day and recommended kp=1.8, ki=0, kd=0.4. I checked that pick with a 40 ms servo delay (instead of the 20 ms placeholder) and it **oscillated, with the gimbal saturated 16% of the burn** (58% at 60 ms). Because the servo numbers are guesses, I changed two things:
+  1. Each grid point also flies a **slow-servo case** (delay ×2.5, speed ×0.5) and keeps the worse score.
+  2. Monte Carlo also randomizes servo delay (×1–2.5) and speed (×0.5–1). Candidates are ranked first by how many of the 50 flights saturate, then by the 95th-percentile score.
+
+  Randomizing servo parameters goes slightly beyond "disturbances" in the plan, but I think it's the honest way to recommend gains while the hardware numbers are placeholders. The heatmaps show the reason: **Kd = 0.4 saturates the gimbal 30–50% of the time with a slow servo, at every Kp.**
+- **Monte Carlo ranges:** misalignment ±1°, steady wind ±4 m/s, gust 0–5 m/s in either direction starting between 0.3 and 3.0 s, gyro bias ±0.5 °/s, servo delay and speed as above. 50 flights per candidate. Every candidate flies the same 50 days, so the comparison is fair.
+- **Result with placeholder numbers: recommended kp=1.2, ki=2.0, kd=0.25** (`docs/plots/m4/recommended_gains.yaml`). None of its 50 Monte Carlo flights saturated, its 95th-percentile score was 2.15, and its worst tilt was 1.82°. Caveats:
+  - Ki = 2.0 is the **top of the grid**. Raising Ki from 1.0 to 2.0 only improved the p95 score from 2.55 to 2.15, which is small. I did not extend the grid further. A large integral mostly speeds up cancelling the misalignment, which the settling term rewards.
+  - The top ~5 candidates are close to each other. Treat the answer as "kp ≈ 1–1.2, ki ≈ 1–2, kd ≈ 0.15–0.25" rather than a precise point.
+  - I **did not change** the gains in `config/rocket.yaml` (still 0.8 / 0.3 / 0.15), so you can compare. Copy the recommendation in once you've looked at it, and **re-run the sweep after entering real rocket numbers**, because the answer depends on them.
+- **Not modeled:** variation in rocket mass, inertia, CG or thrust between flights (Monte Carlo covers only disturbances and the servo), accelerometer, roll, and wind changing with altitude.
+- **Coast phase:** after burnout the gimbal does nothing. With the CP ahead of the CG, the placeholder rocket starts tumbling during the coast (visible in the last 0.5 s of the disturbed plot). Real numbers, especially a real CP, will change this.
+- **Speed:** a powered-flight run takes about 0.35 s. The full sweep runs 240 grid flights plus 350 Monte Carlo flights in about 25 s using all CPU cores (`--workers N` to limit).
+
+## How to run
+```
+.venv/bin/python -m pytest                    # all tests (~20 s)
+.venv/bin/python -m tvcsim.sim vertical       # M1
+.venv/bin/python -m tvcsim.sim openloop       # M2
+.venv/bin/python -m tvcsim.sim tvc            # M3
+.venv/bin/python -m tvcsim.sim disturbed      # M4: one bad-day flight
+.venv/bin/python -m tvcsim.sweep              # M4: gain sweep + Monte Carlo (--quick for a smoke test)
+```

@@ -1,0 +1,19 @@
+Top 5 of the grid sweep (nominal bad day, worse of nominal/slow servo):
+    kp    ki    kd   score  max tilt  settle  sat%  rms gimbal
+  1.20  1.00  0.25    0.96    0.61°   0.00s   0.0   0.69°
+  1.20  2.00  0.25    1.01    0.66°   0.00s   0.0   0.69°
+  1.20  2.00  0.15    1.35    0.71°   0.31s   0.0   0.66°
+  0.80  2.00  0.15    1.42    0.73°   0.37s   0.0   0.64°
+  0.80  2.00  0.25    1.48    0.66°   0.49s   0.0   0.65°
+
+Monte Carlo (50 random bad days each), ranked by saturated flights, then 95th-percentile score:
+    kp    ki    kd   saturated runs  p95 score  p95 max tilt  worst tilt  mean sat%
+  1.20  2.00  0.25       0/50          2.15        1.76°       1.82°       0.0
+  1.20  2.00  0.15       0/50          2.31        1.83°       2.05°       0.0
+  0.80  2.00  0.25       0/50          2.42        1.77°       1.87°       0.0
+  1.20  1.00  0.25       0/50          2.55        1.75°       1.85°       0.0
+  1.20  1.00  0.15       0/50          2.64        1.72°       1.99°       0.0
+  0.80  2.00  0.15       0/50          3.57        1.78°       2.24°       0.0
+  0.80  0.30  0.15       0/50          5.07        1.79°       1.91°       0.0  <- current config
+
+RECOMMENDED: kp=1.2  ki=2.0  kd=0.25

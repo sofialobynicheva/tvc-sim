@@ -1,0 +1,14 @@
+controller:
+  kp: 1.2
+  ki: 2.0
+  kd: 0.25
+monte_carlo:
+  is_baseline: false
+  p95_score: 2.1508398289582598
+  mean_score: 1.2968923847756992
+  p95_max_tilt_deg: 1.7567637722236138
+  worst_max_tilt_deg: 1.8239199657812624
+  mean_saturation_pct: 0.0
+  runs_over_saturation_limit: 0
+note: Paste the controller gains into config/rocket.yaml. Based on PLACEHOLDER rocket
+  numbers until those are real.

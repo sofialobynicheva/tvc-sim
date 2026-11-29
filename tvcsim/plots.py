@@ -18,6 +18,13 @@ def _save(fig, out_dir: Path, name: str) -> Path:
     return path
 
 
+def _fit_ylim(ax, *arrays, pad=0.15):
+    lo = min(np.min(a) for a in arrays)
+    hi = max(np.max(a) for a in arrays)
+    span = max(hi - lo, 1e-3)
+    ax.set_ylim(lo - pad * span, hi + pad * span)
+
+
 def plot_vertical(res: dict, out_dir: Path) -> list[Path]:
     """Milestone 1: thrust, altitude, velocity, acceleration vs time."""
     t = res["t_s"]
@@ -132,3 +139,124 @@ def plot_closed_loop(runs: list, open_loop: dict | None, out_dir: Path) -> list[
     ax.set_title("Trajectory with and without TVC")
     p2 = _save(fig, out_dir, "m3_tvc_trajectory.png")
     return [p1, p2]
+
+
+def plot_disturbed(perfect: dict, bad: dict, out_dir: Path) -> list[Path]:
+    """Milestone 4: one flight on a perfect day vs the nominal bad day, same gains."""
+    t_burn = bad["burnout_time_s"]
+    fig, axes = plt.subplots(4, 1, figsize=(9, 12), sharex=True)
+    axes[0].plot(bad["t_s"], bad["wind_mps"], color="tab:cyan")
+    axes[0].set_ylabel("Wind (m/s)")
+    axes[0].set_title(f"Bad day: wind + gust, {bad['misalignment_deg']:g}° thrust misalignment, "
+                      "noisy biased gyro")
+    axes[1].plot(perfect["t_s"], perfect["theta_deg"], color="gray", label="perfect day")
+    axes[1].plot(bad["t_s"], bad["theta_deg"], color="tab:blue", label="bad day: TRUE tilt")
+    axes[1].plot(bad["t_s"], bad["theta_est_deg"], color="tab:orange", ls="--",
+                 label="bad day: what the IMU thinks")
+    axes[1].set_ylabel("Pitch angle θ (deg)")
+    axes[2].step(bad["t_s"], bad["cmd_deg"], where="post", color="tab:blue", alpha=0.4,
+                 lw=1, label="command")
+    axes[2].plot(bad["t_s"], bad["servo_deg"], color="tab:blue", label="actual servo")
+    axes[2].axhline(-bad["misalignment_deg"], color="tab:red", ls=":", lw=1,
+                    label="angle that cancels the misalignment")
+    axes[2].set_ylabel("Gimbal (deg)")
+    axes[3].plot(bad["t_s"], bad["gyro_degps"], color="tab:orange", lw=0.6, label="gyro reading")
+    axes[3].plot(bad["t_s"], bad["q_degps"], color="tab:blue", label="true pitch rate")
+    axes[3].set_ylabel("Pitch rate (deg/s)")
+    axes[3].set_xlabel("Time since ignition (s)")
+    for ax in axes:
+        ax.axvline(t_burn, color="gray", ls="--", lw=0.8)
+        ax.grid(alpha=0.3)
+    for ax in axes[1:]:
+        ax.legend(fontsize=8, loc="upper right")
+    t_max = t_burn + 0.5
+    axes[0].set_xlim(0, t_max)
+    # Scale the y axes to the window shown (after burnout the uncontrolled coast can tumble).
+    win = bad["t_s"] <= t_max
+    _fit_ylim(axes[1], bad["theta_deg"][win], bad["theta_est_deg"][win], perfect["theta_deg"][perfect["t_s"] <= t_max])
+    _fit_ylim(axes[3], bad["gyro_degps"][win], bad["q_degps"][win])
+    p1 = _save(fig, out_dir, "m4_disturbed_flight.png")
+
+    fig, ax = plt.subplots(figsize=(8, 7))
+    ax.plot(perfect["x_m"], perfect["z_m"], color="gray", label="perfect day")
+    ax.plot(bad["x_m"], bad["z_m"], color="tab:blue", label="bad day")
+    ax.set_xlabel("Downrange x (m)")
+    ax.set_ylabel("Altitude z (m)")
+    ax.set_aspect("equal", adjustable="datalim")
+    ax.grid(alpha=0.3)
+    ax.legend()
+    ax.set_title("Trajectory, TVC on")
+    p2 = _save(fig, out_dir, "m4_disturbed_trajectory.png")
+    return [p1, p2]
+
+
+def plot_sweep_heatmaps(sweep: list, tuning: dict, out_dir: Path) -> list[Path]:
+    """Milestone 4: score, max tilt and saturation over the Kp x Kd grid, one column per Ki."""
+    kps, kds, kis = tuning["kp_grid"], tuning["kd_grid"], tuning["ki_grid"]
+    lookup = {(m["kp"], m["ki"], m["kd"]): m for m in sweep}
+    rows = [("score", "Score (lower = better)", "viridis_r"),
+            ("max_tilt_deg", "Max tilt (deg)", "magma_r"),
+            ("saturation_fraction", "Gimbal saturated (fraction of burn)", "Reds")]
+    fig, axes = plt.subplots(len(rows), len(kis), figsize=(4.2 * len(kis), 3.6 * len(rows)),
+                             squeeze=False)
+    best = min((m for m in sweep if m["feasible"]), key=lambda m: m["score"])
+    for r, (key, title, cmap) in enumerate(rows):
+        vals = np.array([m[key] for m in sweep])
+        vmax = np.percentile(vals, 90) if key != "saturation_fraction" else max(vals.max(), 1e-3)
+        for c, ki in enumerate(kis):
+            Z = np.array([[lookup[(kp, ki, kd)][key] for kp in kps] for kd in kds])
+            ax = axes[r][c]
+            im = ax.imshow(Z, origin="lower", cmap=cmap, vmin=0, vmax=vmax, aspect="auto")
+            for i, kd in enumerate(kds):
+                for j, kp in enumerate(kps):
+                    m = lookup[(kp, ki, kd)]
+                    txt = f"{m[key]:.2f}" if key != "saturation_fraction" else f"{100 * m[key]:.0f}%"
+                    ax.text(j, i, txt, ha="center", va="center", fontsize=7,
+                            color="black" if m["feasible"] else "red")
+                    if m is best:
+                        ax.add_patch(plt.Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False,
+                                                   ec="cyan", lw=2.5))
+            ax.set_xticks(range(len(kps)), [f"{k:g}" for k in kps])
+            ax.set_yticks(range(len(kds)), [f"{k:g}" for k in kds])
+            ax.set_xlabel("Kp")
+            ax.set_ylabel("Kd")
+            ax.set_title(f"{title}\nKi = {ki:g}", fontsize=9)
+            fig.colorbar(im, ax=ax, shrink=0.8)
+    fig.suptitle("Gain sweep on the nominal bad day, worse of nominal and slow servo "
+                 "(red numbers = rejected for saturation, cyan box = best)", fontsize=10)
+    return [_save(fig, out_dir, "m4_sweep_heatmaps.png")]
+
+
+def plot_monte_carlo(stats: list, mc: dict, gains_key, out_dir: Path) -> list[Path]:
+    """Milestone 4: distribution of max tilt per candidate, and every flight of the winner."""
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+    labels, data = [], []
+    for s in stats:
+        runs = mc[gains_key(s)]
+        data.append([r["max_tilt_deg"] for r in runs])
+        tag = "\n(current)" if s["is_baseline"] else ""
+        labels.append(f"kp {s['kp']:g}\nki {s['ki']:g}\nkd {s['kd']:g}{tag}")
+    axes[0].boxplot(data, whis=(5, 95))
+    axes[0].set_xticks(range(1, len(labels) + 1), labels, fontsize=8)
+    axes[0].set_ylabel("Max tilt during burn (deg)")
+    axes[0].set_title("Monte Carlo: max tilt per candidate (whiskers 5-95%)\n"
+                      "left = recommended (fewest saturated flights, then best 95th-pct score)")
+    axes[0].grid(alpha=0.3, axis="y")
+
+    best_runs = mc[gains_key(stats[0])]
+    for r in best_runs:
+        tr = r["trace"]
+        axes[1].plot(tr["t_s"], tr["theta_deg"], color="tab:blue", alpha=0.25, lw=0.8)
+    if not stats[0]["is_baseline"]:
+        base = next(s for s in stats if s["is_baseline"])
+        for r in mc[gains_key(base)]:
+            tr = r["trace"]
+            axes[1].plot(tr["t_s"], tr["theta_deg"], color="tab:gray", alpha=0.15, lw=0.6)
+        axes[1].plot([], [], color="tab:gray", label="current config gains")
+    axes[1].plot([], [], color="tab:blue", label="recommended gains")
+    axes[1].set_xlabel("Time since ignition (s)")
+    axes[1].set_ylabel("True pitch angle θ (deg)")
+    axes[1].set_title(f"All {len(best_runs)} random bad days, powered flight")
+    axes[1].grid(alpha=0.3)
+    axes[1].legend()
+    return [_save(fig, out_dir, "m4_monte_carlo.png")]

@@ -1,0 +1,5 @@
+Gains: kp=0.8 ki=0.3 kd=0.15
+Bad day: misalignment 0.5 deg, wind 2.0 m/s + 3.0 m/s gust at 1.0 s, gyro noise 0.1 deg/s, bias 0.2 deg/s
+  max true tilt 0.52 deg, tilt at burnout -0.37 deg, IMU error at burnout 0.68 deg
+  gimbal saturated 0% of burn, RMS gimbal 0.62 deg
+  apogee 141 m (perfect day 141 m), lands 9.1 m downrange

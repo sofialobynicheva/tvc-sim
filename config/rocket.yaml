@@ -36,6 +36,9 @@ tvc:
 
 sensors:
   imu_rate_hz: 500.0             # TODO: how often the flight computer reads the gyro
+  # Gyro errors (Milestone 4). Look these up in your IMU's data sheet.
+  gyro_noise_std_degps: 0.1      # TODO: random noise on each sample (1 standard deviation)
+  gyro_bias_degps: 0.2           # TODO: constant offset left after on-pad calibration
 
 controller:
   control_rate_hz: 100.0         # TODO: how often the control loop runs (slower than the IMU)
@@ -47,6 +50,41 @@ controller:
   kd: 0.15
   integral_limit_degs: 5.0       # anti-windup clamp on the integral (deg*s)
   setpoint_deg: 0.0              # target pitch angle: straight up
+
+# Milestone 4: the nominal "bad day" used for disturbed runs and the gain sweep.
+# (`python -m tvcsim.sim tvc` ignores these; `disturbed` and the sweep use them.)
+disturbances:
+  thrust_misalignment_deg: 0.5   # motor thrust line vs gimbal zero (crooked motor/mount)
+  wind_steady_mps: 2.0           # horizontal wind, + = toward +x, same at all altitudes
+  gust_peak_mps: 3.0             # extra "1 - cosine" gust on top of the steady wind
+  gust_start_s: 1.0
+  gust_duration_s: 0.5
+  random_seed: 1                 # makes the gyro noise repeatable
+
+# Milestone 4: gain sweep and Monte Carlo (python -m tvcsim.sweep)
+tuning:
+  kp_grid: [0.3, 0.5, 0.8, 1.2, 1.8, 2.5]
+  kd_grid: [0.05, 0.1, 0.15, 0.25, 0.4]
+  ki_grid: [0.0, 0.3, 1.0, 2.0]
+  max_saturation_fraction: 0.05  # reject gains that pin the gimbal more than 5% of the burn
+  # Sweep score (lower = better) = max_tilt_deg + w_settle * settling_time_s
+  #   + w_saturation * saturation_fraction + w_effort * rms_gimbal_deg
+  settle_band_deg: 0.5
+  w_settle: 1.0
+  w_saturation: 10.0
+  w_effort: 0.5
+  shortlist: 6                   # best sweep candidates passed on to Monte Carlo
+  monte_carlo_runs: 50           # random "bad days" per candidate
+  # Monte Carlo draws each of these uniformly from [-max, +max] (gust: [0, max]):
+  mc_misalignment_max_deg: 1.0
+  mc_wind_steady_max_mps: 4.0
+  mc_gust_peak_max_mps: 5.0
+  mc_gyro_bias_max_degps: 0.5
+  mc_gust_start_range_s: [0.3, 3.0]
+  # The servo numbers are guesses, and high gains turned out to be very sensitive to them
+  # (see NOTES.md). So Monte Carlo also scales them: delay x[1.0, 2.5], speed x[0.5, 1.0].
+  mc_servo_delay_scale: [1.0, 2.5]
+  mc_servo_rate_scale: [0.5, 1.0]
 
 environment:
   gravity_mps2: 9.81

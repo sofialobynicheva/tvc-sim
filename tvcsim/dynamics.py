@@ -152,3 +152,20 @@ def planar_derivatives(t_s: float, state: np.ndarray, cfg: dict, motor: Motor,
     ax, az = f["F_total"] / f["mass_kg"]
     dq = f["torque"] / f["inertia_kgm2"]
     return np.array([vx, vz, ax, az, q, dq])
+
+
+# ======================================================================================
+# Milestone 4: disturbances
+# ======================================================================================
+def wind_x_mps(cfg: dict, t_s: float) -> float:
+    """Horizontal wind at time t: steady wind plus one smooth "1 - cosine" gust.
+
+    The 1-cosine shape is the standard gust used in aircraft design: it ramps smoothly
+    from 0 up to the peak and back down over the gust duration.
+    """
+    d = cfg["disturbances"]
+    w = d["wind_steady_mps"]
+    t0, dur = d["gust_start_s"], d["gust_duration_s"]
+    if t0 <= t_s <= t0 + dur and dur > 0:
+        w += 0.5 * d["gust_peak_mps"] * (1.0 - np.cos(2.0 * np.pi * (t_s - t0) / dur))
+    return w

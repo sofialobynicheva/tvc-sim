@@ -4,6 +4,8 @@ Usage (from the repo root, with the venv active):
     python -m tvcsim.sim vertical          # Milestone 1: 1D vertical flight
     python -m tvcsim.sim openloop          # Milestone 2: 2D, fixed gimbal angles, no control
     python -m tvcsim.sim tvc               # Milestone 3: 2D with PID + servo model
+    python -m tvcsim.sim disturbed         # Milestone 4: same, on a windy, noisy "bad day"
+    (gain sweep + Monte Carlo: python -m tvcsim.sweep)
 
 Every run makes a new folder output/<timestamp>_<mode>/ holding the plots and a copy of
 the exact config used, so any plot can be traced back to its inputs.
@@ -23,7 +25,7 @@ from .actuator import Servo
 from .controller import PID
 from .sensors import Imu
 from .config import REPO_ROOT, load_config
-from .dynamics import planar_derivatives, planar_forces, vertical_derivatives
+from .dynamics import planar_derivatives, planar_forces, vertical_derivatives, wind_x_mps
 from .motor import load_eng
 
 
@@ -185,7 +187,8 @@ def main_openloop(cfg: dict, angles_deg=(0.0, 0.25, 0.5, 1.0, 2.0)) -> Path:
 # --------------------------------------------------------------------------------------
 # Milestone 3: closed loop (TVC on)
 # --------------------------------------------------------------------------------------
-def run_closed_loop(cfg: dict, theta0_deg: float = 0.0, stop_after_burnout_s: float | None = None) -> dict:
+def run_closed_loop(cfg: dict, theta0_deg: float = 0.0, stop_after_burnout_s: float | None = None,
+                    disturbances: bool = False) -> dict:
     """2D flight with the TVC controller flying the rocket.
 
     Like real flight software, the controller runs at its own fixed rate
@@ -203,6 +206,9 @@ def run_closed_loop(cfg: dict, theta0_deg: float = 0.0, stop_after_burnout_s: fl
       which only cares about the powered flight). None = run until it hits the ground.
     The controller is switched off at burnout (gimbal centered): without thrust the
     gimbal can't do anything. Real flight software detects burnout with the accelerometer.
+    disturbances: if True, apply everything in the config's `disturbances:` section
+      (wind + gust, thrust misalignment) and the gyro noise and bias. If False, the
+      day is perfect (Milestone 3).
     """
     motor = load_eng(cfg["motor"]["eng_file"])
     ground = cfg["environment"]["launch_altitude_m"]
@@ -211,7 +217,19 @@ def run_closed_loop(cfg: dict, theta0_deg: float = 0.0, stop_after_burnout_s: fl
 
     servo = Servo(cfg)
     pid = PID(cfg)
-    imu = Imu(cfg, theta0_rad=theta0)
+    if disturbances:
+        dist = cfg["disturbances"]
+        misalign_rad = np.radians(dist["thrust_misalignment_deg"])
+        wind = lambda tt: wind_x_mps(cfg, tt)  # noqa: E731
+        rng = np.random.default_rng(dist["random_seed"])
+    else:
+        misalign_rad, wind, rng = 0.0, (lambda tt: 0.0), None
+    imu = Imu(cfg, theta0_rad=theta0, noisy=disturbances, rng=rng)
+
+    def thrust_angle(tt):
+        """Where the thrust really points: servo angle + any misalignment of the motor."""
+        return servo.angle_at(tt) + misalign_rad
+
     dt_ctrl = 1.0 / cfg["controller"]["control_rate_hz"]
     max_step = cfg["sim"]["physics_max_step_s"]
     t_end = cfg["sim"]["max_time_s"]
@@ -251,7 +269,7 @@ def run_closed_loop(cfg: dict, theta0_deg: float = 0.0, stop_after_burnout_s: fl
 
         # 3. Physics up to the next interesting moment.
         t_next = min(k_tick * dt_ctrl, servo.next_arrival_s(), t_end)
-        sol = solve_ivp(lambda tt, yy: planar_derivatives(tt, yy, cfg, motor, servo.angle_at(tt)),
+        sol = solve_ivp(lambda tt, yy: planar_derivatives(tt, yy, cfg, motor, thrust_angle(tt), wind(tt)),
                         (t, t_next), y, method="RK45", max_step=max_step, events=hit_ground,
                         dense_output=True, rtol=1e-8, atol=1e-9)
         # 4. IMU samples inside this stretch.
@@ -270,8 +288,10 @@ def run_closed_loop(cfg: dict, theta0_deg: float = 0.0, stop_after_burnout_s: fl
 
     tt = np.array(log["t_s"])
     Y = np.array(log["state"]).T
-    res = _planar_outputs(tt, Y, cfg, motor, lambda _t: 0.0, lambda _t: 0.0)
+    res = _planar_outputs(tt, Y, cfg, motor, lambda _t: 0.0, wind)
     del res["torque_Nm"]  # (computed with a zero gimbal there; not meaningful here)
+    res["wind_mps"] = np.array([wind(ti) for ti in tt])
+    res["misalignment_deg"] = float(np.degrees(misalign_rad))
     for k in ["theta_est_deg", "gyro_degps", "cmd_deg", "servo_deg"]:
         res[k] = np.array(log[k])
     res["max_gimbal_deg"] = cfg["tvc"]["max_gimbal_deg"]
@@ -285,13 +305,16 @@ def flight_metrics(res: dict, settle_band_deg: float = 1.0) -> dict:
     t = res["t_s"]
     burn = t <= res["burnout_time_s"]
     theta = np.abs(res["theta_deg"][burn])
-    outside = np.nonzero(theta > settle_band_deg)[0]
+    # Settling is judged on the controller's OWN estimate: that is what it is trying to
+    # hold at zero. (The true tilt also includes gyro-bias drift, which no gain can fix.)
+    est = np.abs(res["theta_est_deg"][burn])
+    outside = np.nonzero(est > settle_band_deg)[0]
     settle = float(t[burn][outside[-1]]) if len(outside) else 0.0
     servo = np.abs(res["servo_deg"][burn])
     return {
         "max_tilt_deg": float(np.max(theta)),
         "tilt_at_burnout_deg": float(res["theta_deg"][burn][-1]),
-        # last time the tilt was outside the band (0 = never left it)
+        # last time the estimated tilt was outside the band (0 = never left it)
         "settling_time_s": settle,
         # fraction of the burn the gimbal spent pinned against its limit
         "saturation_fraction": float(np.mean(servo >= res["max_gimbal_deg"] - 1e-6)),
@@ -325,9 +348,33 @@ def main_tvc(cfg: dict) -> Path:
     return out
 
 
+def main_disturbed(cfg: dict) -> Path:
+    out = make_output_dir("disturbed", cfg)
+    perfect = run_closed_loop(cfg, disturbances=False)
+    bad = run_closed_loop(cfg, disturbances=True)
+    plots.plot_disturbed(perfect, bad, out)
+    c, d = cfg["controller"], cfg["disturbances"]
+    m = flight_metrics(bad)
+    text = "\n".join([
+        f"Gains: kp={c['kp']} ki={c['ki']} kd={c['kd']}",
+        f"Bad day: misalignment {d['thrust_misalignment_deg']} deg, wind {d['wind_steady_mps']} m/s "
+        f"+ {d['gust_peak_mps']} m/s gust at {d['gust_start_s']} s, gyro noise "
+        f"{cfg['sensors']['gyro_noise_std_degps']} deg/s, bias {cfg['sensors']['gyro_bias_degps']} deg/s",
+        f"  max true tilt {m['max_tilt_deg']:.2f} deg, tilt at burnout {m['tilt_at_burnout_deg']:.2f} deg, "
+        f"IMU error at burnout {bad['theta_est_deg'][bad['t_s'] <= bad['burnout_time_s']][-1] - m['tilt_at_burnout_deg']:.2f} deg",
+        f"  gimbal saturated {100 * m['saturation_fraction']:.0f}% of burn, RMS gimbal {m['rms_gimbal_deg']:.2f} deg",
+        f"  apogee {np.max(bad['z_m']):.0f} m (perfect day {np.max(perfect['z_m']):.0f} m), "
+        f"lands {bad['x_m'][-1]:.1f} m downrange",
+    ])
+    print(text)
+    (out / "summary.txt").write_text(text + "\n")
+    print(f"Saved to {out}")
+    return out
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="TVC rocket simulator")
-    parser.add_argument("mode", choices=["vertical", "openloop", "tvc"], help="which simulation to run")
+    parser.add_argument("mode", choices=["vertical", "openloop", "tvc", "disturbed"], help="which simulation to run")
     parser.add_argument("--config", default=None, help="path to rocket.yaml")
     args = parser.parse_args(argv)
     cfg = load_config(args.config)
@@ -337,6 +384,8 @@ def main(argv=None):
         main_openloop(cfg)
     elif args.mode == "tvc":
         main_tvc(cfg)
+    elif args.mode == "disturbed":
+        main_disturbed(cfg)
 
 
 if __name__ == "__main__":
