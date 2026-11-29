@@ -55,7 +55,7 @@ you may want to change. Placeholder numbers are marked `TODO` in `config/rocket.
 
   Randomizing servo parameters goes slightly beyond "disturbances" in the plan, but I think it's the honest way to recommend gains while the hardware numbers are placeholders. The heatmaps show the reason: **Kd = 0.4 saturates the gimbal 30–50% of the time with a slow servo, at every Kp.**
 - **Monte Carlo ranges:** misalignment ±1°, steady wind ±4 m/s, gust 0–5 m/s in either direction starting between 0.3 and 3.0 s, gyro bias ±0.5 °/s, servo delay and speed as above. 50 flights per candidate. Every candidate flies the same 50 days, so the comparison is fair.
-- **Result with placeholder numbers: recommended kp=1.2, ki=2.0, kd=0.25** (`docs/plots/m4/recommended_gains.yaml`). None of its 50 Monte Carlo flights saturated, its 95th-percentile score was 2.15, and its worst tilt was 1.82°. Caveats:
+- **Superseded by part 3 below (re-sweep after better aero + calibration).** Original M4 result: **recommended kp=1.2, ki=2.0, kd=0.25** (`docs/plots/m4/recommended_gains.yaml`). None of its 50 Monte Carlo flights saturated, its 95th-percentile score was 2.15, and its worst tilt was 1.82°. Caveats:
   - Ki = 2.0 is the **top of the grid**. Raising Ki from 1.0 to 2.0 only improved the p95 score from 2.55 to 2.15, which is small. I did not extend the grid further. A large integral mostly speeds up cancelling the misalignment, which the settling term rewards.
   - The top ~5 candidates are close to each other. Treat the answer as "kp ≈ 1–1.2, ki ≈ 1–2, kd ≈ 0.15–0.25" rather than a precise point.
   - I **did not change** the gains in `config/rocket.yaml` (still 0.8 / 0.3 / 0.15), so you can compare. Copy the recommendation in once you've looked at it, and **re-run the sweep after entering real rocket numbers**, because the answer depends on them.
@@ -87,6 +87,17 @@ you may want to change. Placeholder numbers are marked `TODO` in `config/rocket.
   Calibration removes about **0.6° from the 95th-percentile tilt (−23%)** and about **92% of the attitude-estimate error**. That brings the controller essentially to the perfect-gyro floor. The 1.8° worst case you remembered came from the old drag-only aero. With the new normal force the same no-calibration case measures 2.62°, so the fair comparison is 2.62° → 2.01°.
 - **What's left is wind, gusts and misalignment**, which the gains *can* affect. That makes the part 3 re-sweep more meaningful than the old one, where bias dominated.
 
+## After M4, part 3: wider gain sweep
+- **Grid widened** (Ki was on the edge at 2.0): Kp 0.3–2.5 (8 values), Kd 0.05–0.4 (7 values), **Ki 0–24** (10 values). That's 560 gain sets, each flown with the nominal and the slow servo. Monte Carlo went from 50 to **100** days per candidate, and the shortlist from 6 to **12**.
+- **Why the shortlist grew:** on the first widened run (Ki up to 8) the answer landed on the edge again, at Ki = 8. I probed Ki = 5…32 directly with 100 Monte Carlo days each. The optimum is around **Ki ≈ 3–5**: it gets worse from 8 upward and **goes unstable at Ki ≈ 24–32** (63 of 100 flights saturate at kp 1.5, ki 32). The grid had picked the edge because its scores come from a single scenario and are noisy; the settling term jumps whenever the tilt crosses the 0.5° band. A longer shortlist lets Monte Carlo, not that noise, make the decision.
+- **New recommendation: kp = 1.0, ki = 5.0, kd = 0.3** (`docs/plots/m4/recommended_gains.yaml`). All three are **inside** the grid. On 100 random bad days: 0 saturated flights, **p95 max tilt 0.86°**, worst 1.21°. The starting gains (0.8/0.3/0.15) score p95 2.09°, worst 2.54° on the same days. The next three candidates (1.0/3/0.3, 0.8/5/0.3, 0.8/3/0.3) are within about 0.1°, so the robust region is **kp 0.8–1.0, ki 3–5, kd 0.3**.
+- **Why such a large Ki?** With pad calibration removing the bias drift, the remaining errors are slow pushes: misalignment, steady wind, and the normal force from the wind. Only the integral term cancels slow pushes, and the burn lasts just 3.4 s, so it has to work fast. Ki/Kp = 5 means it removes a steady error in roughly 0.2 s. The cost is a smaller stability margin, which you can see in the saturation map: as Ki rises, Kd has to rise too, and the safe region shrinks until it disappears around Ki = 24.
+- **Kd = 0.4 is still rejected everywhere** (slow servo → oscillation), so the best Kd (0.3) is right next to a cliff. Measuring your real servo delay is the most valuable next step for tuning.
+- **Calibration with the new gains** (`--calibration-study --gains 1.0,5.0,0.3`, 100 days): no calibration p95 1.72° / worst 2.87° → with calibration **p95 0.86° / worst 1.21°** (perfect gyro 0.84° / 1.30°). With better gains, calibration **halves** the tail, because bias drift becomes the biggest error left once the gains handle the rest.
+- **Heatmaps are now three figures** (`m4_sweep_score.png`, `m4_sweep_max_tilt.png`, `m4_sweep_saturation.png`) with one Kp×Kd panel per Ki. The cyan box marks the best single-scenario grid point and the ★ marks the Monte Carlo pick.
+- `config/rocket.yaml` gains are **still 0.8 / 0.3 / 0.15**, as you asked. The recommendation lives only in `recommended_gains.yaml`.
+- Full sweep time: ~3.5 min on 11 cores (1120 grid flights + 1300 Monte Carlo flights).
+
 ## How to run
 ```
 .venv/bin/python -m pytest                    # all tests (~20 s)
@@ -95,5 +106,5 @@ you may want to change. Placeholder numbers are marked `TODO` in `config/rocket.
 .venv/bin/python -m tvcsim.sim tvc            # M3
 .venv/bin/python -m tvcsim.sim disturbed      # M4: one bad-day flight
 .venv/bin/python -m tvcsim.sweep              # M4: gain sweep + Monte Carlo (--quick for a smoke test)
-.venv/bin/python -m tvcsim.sweep --calibration-study   # pad gyro calibration: off vs on vs perfect
+.venv/bin/python -m tvcsim.sweep --calibration-study [--gains 1.0,5.0,0.3]   # pad calibration: off / on / perfect
 ```

@@ -78,7 +78,8 @@ def test_quick_sweep_end_to_end(cfg):
     out = sweep.main(["--quick", "--workers", "2"])
     assert (out / "recommended_gains.yaml").exists()
     assert (out / "sweep_results.csv").exists()
-    assert (out / "m4_sweep_heatmaps.png").exists()
+    assert (out / "m4_sweep_score.png").exists()
+    assert (out / "m4_sweep_saturation.png").exists()
     assert (out / "m4_monte_carlo.png").exists()
 
 

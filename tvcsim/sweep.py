@@ -146,11 +146,17 @@ def main(argv=None):
     parser.add_argument("--workers", type=int, default=None, help="parallel processes")
     parser.add_argument("--calibration-study", action="store_true",
                         help="compare no / pad / perfect gyro calibration instead of sweeping")
+    parser.add_argument("--gains", default=None, metavar="KP,KI,KD",
+                        help="gains for --calibration-study (default: the config's)")
     args = parser.parse_args(argv)
 
     cfg = load_config(args.config)
     if args.calibration_study:
-        return calibration_study(cfg, args.workers)
+        gains = None
+        if args.gains:
+            kp, ki, kd = (float(v) for v in args.gains.split(","))
+            gains = {"kp": kp, "ki": ki, "kd": kd}
+        return calibration_study(cfg, args.workers, gains)
     tun = cfg["tuning"]
     if args.quick:
         cfg = deep_merge(cfg, {"tuning": {"kp_grid": [0.5, 1.2], "kd_grid": [0.1, 0.25],
@@ -225,11 +231,11 @@ def main(argv=None):
     with open(out / "recommended_gains.yaml", "w") as f:
         yaml.safe_dump({"controller": rec,
                         "monte_carlo": {k: v for k, v in best.items() if k not in rec},
-                        "note": "Paste the controller gains into config/rocket.yaml. "
-                                "Based on PLACEHOLDER rocket numbers until those are real."},
+                        "note": "Tuned for PLACEHOLDER rocket numbers: do not copy into config/rocket.yaml yet. "
+                                "Fill in the real numbers, re-run the sweep, then use its result."},
                        f, sort_keys=False)
 
-    plots.plot_sweep_heatmaps(sweep, tun, out)
+    plots.plot_sweep_heatmaps(sweep, tun, out, recommended=rec)
     plots.plot_monte_carlo(stats, mc, gains_key, out)
 
     lines = ["Top 5 of the grid sweep (nominal bad day, worse of nominal/slow servo):",

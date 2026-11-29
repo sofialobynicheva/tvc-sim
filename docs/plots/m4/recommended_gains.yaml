@@ -1,14 +1,14 @@
 controller:
-  kp: 1.2
-  ki: 2.0
-  kd: 0.25
+  kp: 1.0
+  ki: 5.0
+  kd: 0.3
 monte_carlo:
   is_baseline: false
-  p95_score: 2.1508398289582598
-  mean_score: 1.2968923847756992
-  p95_max_tilt_deg: 1.7567637722236138
-  worst_max_tilt_deg: 1.8239199657812624
+  p95_score: 4.488168966755857
+  mean_score: 1.7060553331884565
+  p95_max_tilt_deg: 0.8627451152831959
+  worst_max_tilt_deg: 1.2123900665403344
   mean_saturation_pct: 0.0
   runs_over_saturation_limit: 0
-note: Paste the controller gains into config/rocket.yaml. Based on PLACEHOLDER rocket
-  numbers until those are real.
+note: 'Tuned for PLACEHOLDER rocket numbers: do not copy into config/rocket.yaml yet.
+  Fill in the real numbers, re-run the sweep, then use its result.'

@@ -190,41 +190,60 @@ def plot_disturbed(perfect: dict, bad: dict, out_dir: Path) -> list[Path]:
     return [p1, p2]
 
 
-def plot_sweep_heatmaps(sweep: list, tuning: dict, out_dir: Path) -> list[Path]:
-    """Milestone 4: score, max tilt and saturation over the Kp x Kd grid, one column per Ki."""
+def plot_sweep_heatmaps(sweep: list, tuning: dict, out_dir: Path, recommended: dict | None = None) -> list[Path]:
+    """Milestone 4: one figure per metric (score, max tilt, saturation); each figure has one
+    Kp x Kd panel per Ki. Cyan box = best on the grid; white star = Monte Carlo pick."""
     kps, kds, kis = tuning["kp_grid"], tuning["kd_grid"], tuning["ki_grid"]
     lookup = {(m["kp"], m["ki"], m["kd"]): m for m in sweep}
-    rows = [("score", "Score (lower = better)", "viridis_r"),
-            ("max_tilt_deg", "Max tilt (deg)", "magma_r"),
-            ("saturation_fraction", "Gimbal saturated (fraction of burn)", "Reds")]
-    fig, axes = plt.subplots(len(rows), len(kis), figsize=(4.2 * len(kis), 3.6 * len(rows)),
-                             squeeze=False)
     best = min((m for m in sweep if m["feasible"]), key=lambda m: m["score"])
-    for r, (key, title, cmap) in enumerate(rows):
-        vals = np.array([m[key] for m in sweep])
-        vmax = np.percentile(vals, 90) if key != "saturation_fraction" else max(vals.max(), 1e-3)
-        for c, ki in enumerate(kis):
+    metrics = [("score", "Score (lower = better)", "viridis_r", 10.0, "m4_sweep_score.png"),
+               ("max_tilt_deg", "Max tilt (deg)", "magma_r", 5.0, "m4_sweep_max_tilt.png"),
+               ("saturation_fraction", "Gimbal saturated (% of burn)", "Reds", 0.5,
+                "m4_sweep_saturation.png")]
+    ncols = min(5, len(kis))
+    nrows = int(np.ceil(len(kis) / ncols))
+    paths = []
+    for key, title, cmap, vmax, fname in metrics:
+        fig, axes = plt.subplots(nrows, ncols, figsize=(3.6 * ncols + 1.2, 3.5 * nrows), squeeze=False,
+                                 layout="constrained")
+        for idx, ki in enumerate(kis):
+            ax = axes[idx // ncols][idx % ncols]
             Z = np.array([[lookup[(kp, ki, kd)][key] for kp in kps] for kd in kds])
-            ax = axes[r][c]
-            im = ax.imshow(Z, origin="lower", cmap=cmap, vmin=0, vmax=vmax, aspect="auto")
+            im = ax.imshow(np.minimum(Z, vmax), origin="lower", cmap=cmap, vmin=0, vmax=vmax,
+                           aspect="auto")
             for i, kd in enumerate(kds):
                 for j, kp in enumerate(kps):
                     m = lookup[(kp, ki, kd)]
-                    txt = f"{m[key]:.2f}" if key != "saturation_fraction" else f"{100 * m[key]:.0f}%"
-                    ax.text(j, i, txt, ha="center", va="center", fontsize=7,
-                            color="black" if m["feasible"] else "red")
+                    v = m[key]
+                    txt = f"{100 * v:.0f}" if key == "saturation_fraction" else (
+                        f"{v:.1f}" if v < 100 else ">99")
+                    dark = min(v, vmax) > 0.6 * vmax
+                    ax.text(j, i, txt, ha="center", va="center", fontsize=6,
+                            color="red" if not m["feasible"] else ("white" if dark else "black"))
                     if m is best:
                         ax.add_patch(plt.Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False,
                                                    ec="cyan", lw=2.5))
-            ax.set_xticks(range(len(kps)), [f"{k:g}" for k in kps])
-            ax.set_yticks(range(len(kds)), [f"{k:g}" for k in kds])
-            ax.set_xlabel("Kp")
-            ax.set_ylabel("Kd")
-            ax.set_title(f"{title}\nKi = {ki:g}", fontsize=9)
-            fig.colorbar(im, ax=ax, shrink=0.8)
-    fig.suptitle("Gain sweep on the nominal bad day, worse of nominal and slow servo "
-                 "(red numbers = rejected for saturation, cyan box = best)", fontsize=10)
-    return [_save(fig, out_dir, "m4_sweep_heatmaps.png")]
+                    if recommended and (kp, ki, kd) == (recommended["kp"], recommended["ki"],
+                                                        recommended["kd"]):
+                        ax.plot(j + 0.3, i + 0.25, marker="*", color="white", mec="black", ms=10)
+            ax.set_xticks(range(len(kps)), [f"{k:g}" for k in kps], fontsize=7)
+            ax.set_yticks(range(len(kds)), [f"{k:g}" for k in kds], fontsize=7)
+            ax.set_xlabel("Kp", fontsize=8)
+            ax.set_ylabel("Kd", fontsize=8)
+            ax.set_title(f"Ki = {ki:g}", fontsize=9)
+        for idx in range(len(kis), nrows * ncols):
+            axes[idx // ncols][idx % ncols].axis("off")
+        fig.colorbar(im, ax=axes.ravel().tolist(), shrink=0.7,
+                     label=f"{title} (color capped at {vmax:g}" +
+                     (")" if key != "saturation_fraction" else " = 50%)"))
+        fig.suptitle(f"{title}: nominal bad day, worse of nominal / slow servo.  "
+                     "Red numbers = rejected (saturates).  Cyan box = best on grid.  "
+                     "★ = recommended after Monte Carlo", fontsize=10)
+        path = Path(out_dir) / fname
+        fig.savefig(path, dpi=110)
+        plt.close(fig)
+        paths.append(path)
+    return paths
 
 
 def plot_monte_carlo(stats: list, mc: dict, gains_key, out_dir: Path) -> list[Path]:

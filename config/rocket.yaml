@@ -81,9 +81,10 @@ disturbances:
 
 # Milestone 4: gain sweep and Monte Carlo (python -m tvcsim.sweep)
 tuning:
-  kp_grid: [0.3, 0.5, 0.8, 1.2, 1.8, 2.5]
-  kd_grid: [0.05, 0.1, 0.15, 0.25, 0.4]
-  ki_grid: [0.0, 0.3, 1.0, 2.0]
+  # Widened after ki = 2.0 landed on the edge of the old grid.
+  kp_grid: [0.3, 0.5, 0.8, 1.0, 1.2, 1.5, 1.8, 2.5]
+  kd_grid: [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4]
+  ki_grid: [0.0, 0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 16.0, 24.0]  # goes unstable by ~24
   max_saturation_fraction: 0.05  # reject gains that pin the gimbal more than 5% of the burn
   # Sweep score (lower = better) = max_tilt_deg + w_settle * settling_time_s
   #   + w_saturation * saturation_fraction + w_effort * rms_gimbal_deg
@@ -91,8 +92,8 @@ tuning:
   w_settle: 1.0
   w_saturation: 10.0
   w_effort: 0.5
-  shortlist: 6                   # best sweep candidates passed on to Monte Carlo
-  monte_carlo_runs: 50           # random "bad days" per candidate
+  shortlist: 12                  # best sweep candidates passed on to Monte Carlo
+  monte_carlo_runs: 100          # random "bad days" per candidate
   # Monte Carlo draws each of these uniformly from [-max, +max] (gust: [0, max]):
   mc_misalignment_max_deg: 1.0
   mc_wind_steady_max_mps: 4.0

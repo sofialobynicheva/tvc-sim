@@ -1,0 +1,5 @@
+Gains kp=1.0 ki=5.0 kd=0.3, 100 random bad days (gyro bias up to +/-0.5 deg/s, bias shift after calibration 0.02 deg/s 1-sigma)
+                               median   p95    worst   max tilt (deg)  |  p95 |IMU error| at burnout
+  no calibration                 0.95   1.72    2.87                   |   1.59
+  pad calibration (2 s)          0.49   0.86    1.21                   |   0.14
+  perfect gyro (floor)           0.48   0.84    1.30                   |   0.00
