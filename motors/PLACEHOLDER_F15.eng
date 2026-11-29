@@ -1,0 +1,20 @@
+; PLACEHOLDER thrust curve - NOT real motor data.
+; Hand-made curve shaped roughly like a small 29 mm F-class black-powder motor
+; (~50 N*s total impulse, ~3.4 s burn) so the simulator runs before real data exists.
+; TODO: replace with the real .eng file for your motor from thrustcurve.org
+;       and point config/rocket.yaml -> motor.eng_file at it.
+;
+; Header: name  diameter_mm  length_mm  delays  propellant_mass_kg  total_mass_kg  manufacturer
+PLACEHOLDER_F15 29 114 0 0.060 0.1016 PLACEHOLDER
+0.05 6.0
+0.15 20.0
+0.30 25.5
+0.45 22.0
+0.60 17.0
+0.90 15.0
+1.50 14.5
+2.50 14.2
+3.20 13.5
+3.35 8.0
+3.45 0.0
+;

@@ -1,0 +1,29 @@
+# Rocket configuration. All rocket numbers live here; the code hardcodes none of them.
+# Units are SI unless the key name says otherwise (for example *_deg).
+# Positions along the rocket are measured from the NOSE TIP, pointing toward the tail.
+#
+# Every value marked TODO is a PLACEHOLDER so the sim runs before real numbers exist.
+# Get the real ones from Fusion (Inspect -> Properties: mass, center of gravity,
+# moments of inertia) and from the motor data sheet.
+
+rocket:
+  dry_mass_kg: 0.60            # TODO: rocket WITHOUT the motor, from Fusion
+  length_m: 0.80               # TODO: nose tip to tail
+  diameter_m: 0.076            # TODO: body tube outer diameter (sets the drag reference area)
+  dry_cg_from_nose_m: 0.45     # TODO: CG WITHOUT the motor, from Fusion
+  drag_coefficient: 0.50       # TODO: rough estimate; 0.4-0.75 is typical for model rockets
+
+motor:
+  eng_file: motors/PLACEHOLDER_F15.eng   # TODO: real .eng file from thrustcurve.org
+  # Where the motor's own CG sits in the rocket (the center of the motor casing).
+  motor_cg_from_nose_m: 0.743  # TODO: measure in Fusion with the motor inserted
+
+environment:
+  gravity_mps2: 9.81
+  air_density_kgpm3: 1.225     # held constant (a few hundred meters of altitude barely changes it)
+  launch_altitude_m: 0.0
+
+sim:
+  physics_max_step_s: 0.002    # largest step the integrator may take
+  output_dt_s: 0.01            # how often results are recorded (for plots)
+  max_time_s: 60.0             # safety stop

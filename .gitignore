@@ -1,0 +1,14 @@
+# Secrets - never commit
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Per-run simulation output (plots + config used). Curated snapshots live in docs/plots/.
+output/
+
+# macOS
+.DS_Store

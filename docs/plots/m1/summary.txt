@@ -1,0 +1,5 @@
+Motor: PLACEHOLDER_F15  total impulse 51.1 N*s, burn 3.45 s
+Apogee:        141.5 m at 6.96 s (no-drag apogee 174.7 m)
+Max velocity:  38.5 m/s at 3.34 s
+Max accel:     26.8 m/s^2 (2.7 g)
+Flight time:   12.6 s (ballistic, no parachute)
