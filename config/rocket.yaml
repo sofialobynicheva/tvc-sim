@@ -29,6 +29,24 @@ tvc:
   # The gimbal pivot is where the thrust line rotates. Its distance behind the CG is the lever
   # arm that turns a gimbal angle into a pitching torque.
   gimbal_pivot_from_nose_m: 0.70 # TODO: from your TVC mount CAD
+  max_gimbal_deg: 5.0            # TODO: mechanical limit of your mount
+  servo_rate_limit_degps: 300.0  # TODO: servo speed AT THE GIMBAL (after any linkage ratio)
+  servo_delay_s: 0.02            # TODO: command-to-motion latency (PWM frame + servo electronics)
+  servo_deadband_deg: 0.1        # TODO: smallest change the servo responds to (at the gimbal)
+
+sensors:
+  imu_rate_hz: 500.0             # TODO: how often the flight computer reads the gyro
+
+controller:
+  control_rate_hz: 100.0         # TODO: how often the control loop runs (slower than the IMU)
+  # PID gains: gimbal deg per deg of tilt (kp), per deg*s of accumulated tilt (ki),
+  # per deg/s of pitch rate (kd). Starting values come from a hand calculation in NOTES.md;
+  # Milestone 4's sweep recommends better ones.
+  kp: 0.8
+  ki: 0.3
+  kd: 0.15
+  integral_limit_degs: 5.0       # anti-windup clamp on the integral (deg*s)
+  setpoint_deg: 0.0              # target pitch angle: straight up
 
 environment:
   gravity_mps2: 9.81

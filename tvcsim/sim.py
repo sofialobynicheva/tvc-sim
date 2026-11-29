@@ -3,6 +3,7 @@
 Usage (from the repo root, with the venv active):
     python -m tvcsim.sim vertical          # Milestone 1: 1D vertical flight
     python -m tvcsim.sim openloop          # Milestone 2: 2D, fixed gimbal angles, no control
+    python -m tvcsim.sim tvc               # Milestone 3: 2D with PID + servo model
 
 Every run makes a new folder output/<timestamp>_<mode>/ holding the plots and a copy of
 the exact config used, so any plot can be traced back to its inputs.
@@ -18,6 +19,9 @@ import yaml
 from scipy.integrate import solve_ivp
 
 from . import plots
+from .actuator import Servo
+from .controller import PID
+from .sensors import Imu
 from .config import REPO_ROOT, load_config
 from .dynamics import planar_derivatives, planar_forces, vertical_derivatives
 from .motor import load_eng
@@ -178,9 +182,152 @@ def main_openloop(cfg: dict, angles_deg=(0.0, 0.25, 0.5, 1.0, 2.0)) -> Path:
     return out
 
 
+# --------------------------------------------------------------------------------------
+# Milestone 3: closed loop (TVC on)
+# --------------------------------------------------------------------------------------
+def run_closed_loop(cfg: dict, theta0_deg: float = 0.0, stop_after_burnout_s: float | None = None) -> dict:
+    """2D flight with the TVC controller flying the rocket.
+
+    Like real flight software, the controller runs at its own fixed rate
+    (controller.control_rate_hz), separate from the physics. Between control ticks the
+    integrator steps the physics with the gimbal moving as the servo model says.
+
+    One loop iteration:
+      1. (on a control tick) read the IMU estimate -> PID -> send command to the servo
+      2. deliver any servo commands whose delay has run out
+      3. integrate the physics up to the next tick or command arrival, whichever is first
+      4. feed the IMU every gyro sample inside that stretch of time
+
+    theta0_deg: tilt the rocket starts with on the pad (e.g. a crooked launch stand).
+    stop_after_burnout_s: end the run this long after burnout (used by the gain sweep,
+      which only cares about the powered flight). None = run until it hits the ground.
+    The controller is switched off at burnout (gimbal centered): without thrust the
+    gimbal can't do anything. Real flight software detects burnout with the accelerometer.
+    """
+    motor = load_eng(cfg["motor"]["eng_file"])
+    ground = cfg["environment"]["launch_altitude_m"]
+    theta0 = np.radians(theta0_deg)
+    y = np.array([0.0, ground, 0.0, 0.0, theta0, 0.0])
+
+    servo = Servo(cfg)
+    pid = PID(cfg)
+    imu = Imu(cfg, theta0_rad=theta0)
+    dt_ctrl = 1.0 / cfg["controller"]["control_rate_hz"]
+    max_step = cfg["sim"]["physics_max_step_s"]
+    t_end = cfg["sim"]["max_time_s"]
+    if stop_after_burnout_s is not None:
+        t_end = min(t_end, motor.burn_time_s + stop_after_burnout_s)
+
+    def hit_ground(t, yy):
+        return yy[1] - ground + 1e-6
+    hit_ground.terminal = True
+    hit_ground.direction = -1
+
+    log = {k: [] for k in ["t_s", "state", "theta_est_deg", "gyro_degps", "cmd_deg", "servo_deg"]}
+    t = 0.0
+    k_tick = 0  # control tick counter: tick k happens at t = k * dt_ctrl
+    cmd_deg = 0.0
+    landed = False
+    while t < t_end - 1e-12 and not landed:
+        # 1. Control tick: estimate -> PID -> command (sent now, arrives after the delay)
+        if abs(t - k_tick * dt_ctrl) < 1e-9:
+            theta_est_deg = np.degrees(imu.theta_est_rad)
+            gyro_degps = np.degrees(imu.last_gyro_radps)
+            if t < motor.burn_time_s:
+                cmd_deg = pid.update(theta_est_deg, gyro_degps, dt_ctrl)
+            else:
+                cmd_deg = 0.0
+            servo.command(t, np.radians(cmd_deg))
+            log["t_s"].append(t)
+            log["state"].append(y.copy())
+            log["theta_est_deg"].append(theta_est_deg)
+            log["gyro_degps"].append(gyro_degps)
+            log["cmd_deg"].append(cmd_deg)
+            log["servo_deg"].append(np.degrees(servo.angle_at(t)))
+            k_tick += 1
+
+        # 2. Commands that have finished their trip through the delay start the servo moving.
+        servo.deliver_arrived(t)
+
+        # 3. Physics up to the next interesting moment.
+        t_next = min(k_tick * dt_ctrl, servo.next_arrival_s(), t_end)
+        sol = solve_ivp(lambda tt, yy: planar_derivatives(tt, yy, cfg, motor, servo.angle_at(tt)),
+                        (t, t_next), y, method="RK45", max_step=max_step, events=hit_ground,
+                        dense_output=True, rtol=1e-8, atol=1e-9)
+        # 4. IMU samples inside this stretch.
+        imu.process(sol.t[-1], lambda tt: sol.sol(tt)[5])
+        y = sol.y[:, -1]
+        landed = sol.status == 1
+        t = sol.t[-1] if landed else t_next
+
+    # Final sample so the record ends where the flight ends.
+    log["t_s"].append(t)
+    log["state"].append(y.copy())
+    log["theta_est_deg"].append(np.degrees(imu.theta_est_rad))
+    log["gyro_degps"].append(np.degrees(imu.last_gyro_radps))
+    log["cmd_deg"].append(cmd_deg)
+    log["servo_deg"].append(np.degrees(servo.angle_at(t)))
+
+    tt = np.array(log["t_s"])
+    Y = np.array(log["state"]).T
+    res = _planar_outputs(tt, Y, cfg, motor, lambda _t: 0.0, lambda _t: 0.0)
+    del res["torque_Nm"]  # (computed with a zero gimbal there; not meaningful here)
+    for k in ["theta_est_deg", "gyro_degps", "cmd_deg", "servo_deg"]:
+        res[k] = np.array(log[k])
+    res["max_gimbal_deg"] = cfg["tvc"]["max_gimbal_deg"]
+    res["theta0_deg"] = theta0_deg
+    res["landed"] = landed
+    return res
+
+
+def flight_metrics(res: dict, settle_band_deg: float = 1.0) -> dict:
+    """Numbers that summarize how well the controller did during the powered flight."""
+    t = res["t_s"]
+    burn = t <= res["burnout_time_s"]
+    theta = np.abs(res["theta_deg"][burn])
+    outside = np.nonzero(theta > settle_band_deg)[0]
+    settle = float(t[burn][outside[-1]]) if len(outside) else 0.0
+    servo = np.abs(res["servo_deg"][burn])
+    return {
+        "max_tilt_deg": float(np.max(theta)),
+        "tilt_at_burnout_deg": float(res["theta_deg"][burn][-1]),
+        # last time the tilt was outside the band (0 = never left it)
+        "settling_time_s": settle,
+        # fraction of the burn the gimbal spent pinned against its limit
+        "saturation_fraction": float(np.mean(servo >= res["max_gimbal_deg"] - 1e-6)),
+        "rms_gimbal_deg": float(np.sqrt(np.mean(res["servo_deg"][burn] ** 2))),
+        "drift_at_burnout_m": float(res["x_m"][burn][-1]),
+        "apogee_m": float(np.max(res["z_m"])),
+    }
+
+
+def main_tvc(cfg: dict) -> Path:
+    out = make_output_dir("tvc", cfg)
+    nominal = run_closed_loop(cfg, theta0_deg=0.0)
+    tilted = run_closed_loop(cfg, theta0_deg=3.0)
+    open_tilted = run_open_loop(cfg, 0.0, state0=[0, cfg["environment"]["launch_altitude_m"],
+                                                  0, 0, np.radians(3.0), 0])
+    plots.plot_closed_loop([nominal, tilted], open_tilted, out)
+    c = cfg["controller"]
+    lines = [f"Gains: kp={c['kp']} ki={c['ki']} kd={c['kd']}  "
+             f"(control {c['control_rate_hz']:g} Hz, IMU {cfg['sensors']['imu_rate_hz']:g} Hz)"]
+    for name, r in [("starts vertical", nominal), ("starts tilted 3 deg", tilted)]:
+        m = flight_metrics(r)
+        lines.append(f"  {name:20s}: max tilt {m['max_tilt_deg']:.2f} deg, settles (<1 deg) by "
+                     f"{m['settling_time_s']:.2f} s, saturated {100 * m['saturation_fraction']:.0f}% "
+                     f"of burn, apogee {m['apogee_m']:.0f} m, drift at burnout {m['drift_at_burnout_m']:.1f} m")
+    lines.append(f"  open loop, tilted 3 deg: apogee {np.max(open_tilted['z_m']):.0f} m, "
+                 f"lands {open_tilted['x_m'][-1]:.0f} m downrange")
+    text = "\n".join(lines)
+    print(text)
+    (out / "summary.txt").write_text(text + "\n")
+    print(f"Saved to {out}")
+    return out
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="TVC rocket simulator")
-    parser.add_argument("mode", choices=["vertical", "openloop"], help="which simulation to run")
+    parser.add_argument("mode", choices=["vertical", "openloop", "tvc"], help="which simulation to run")
     parser.add_argument("--config", default=None, help="path to rocket.yaml")
     args = parser.parse_args(argv)
     cfg = load_config(args.config)
@@ -188,6 +335,8 @@ def main(argv=None):
         main_vertical(cfg)
     elif args.mode == "openloop":
         main_openloop(cfg)
+    elif args.mode == "tvc":
+        main_tvc(cfg)
 
 
 if __name__ == "__main__":

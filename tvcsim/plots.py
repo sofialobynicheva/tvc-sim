@@ -80,3 +80,55 @@ def plot_open_loop(runs: list, out_dir: Path) -> list[Path]:
     ax.set_title("Trajectories (black dot = burnout)")
     p2 = _save(fig, out_dir, "m2_openloop_trajectory.png")
     return [p1, p2]
+
+
+def plot_closed_loop(runs: list, open_loop: dict | None, out_dir: Path) -> list[Path]:
+    """Milestone 3: pitch angle, gimbal command vs actual, and trajectory with TVC on."""
+    t_burn = runs[0]["burnout_time_s"]
+    t_max = t_burn + 0.5
+    colors = ["tab:blue", "tab:orange", "tab:green", "tab:purple"]
+
+    fig, axes = plt.subplots(3, 1, figsize=(9, 10), sharex=True)
+    for r, col in zip(runs, colors):
+        lab = f"start tilt {r['theta0_deg']:g}°"
+        axes[0].plot(r["t_s"], r["theta_deg"], color=col, label=f"{lab}: true")
+        axes[0].plot(r["t_s"], r["theta_est_deg"], color=col, ls=":", label=f"{lab}: IMU estimate")
+        axes[1].step(r["t_s"], r["cmd_deg"], where="post", color=col, alpha=0.5, lw=1,
+                     label=f"{lab}: command")
+        axes[1].plot(r["t_s"], r["servo_deg"], color=col, lw=1.8, label=f"{lab}: actual servo")
+        axes[2].plot(r["t_s"], r["q_degps"], color=col, label=lab)
+    if open_loop is not None:
+        ol = open_loop["t_s"] <= t_max
+        axes[0].plot(open_loop["t_s"][ol], open_loop["theta_deg"][ol], color="gray", ls="--",
+                     label="open loop, start tilt 3° (for comparison)")
+    lim = runs[0]["max_gimbal_deg"]
+    for v in (lim, -lim):
+        axes[1].axhline(v, color="red", ls=":", lw=0.8)
+    axes[1].text(0.02, lim * 0.85, "gimbal limit", color="red", fontsize=8)
+    axes[0].set_ylabel("Pitch angle θ (deg)")
+    axes[0].set_ylim(-4, 12)
+    axes[1].set_ylabel("Gimbal angle (deg)")
+    axes[2].set_ylabel("Pitch rate q (deg/s)")
+    axes[2].set_xlabel("Time since ignition (s)")
+    for ax in axes:
+        ax.axvline(t_burn, color="gray", ls="--", lw=0.8)
+        ax.grid(alpha=0.3)
+        ax.legend(fontsize=7, loc="upper right")
+    axes[0].set_xlim(0, t_max)
+    axes[0].set_title("TVC on: PID holds the rocket vertical (dashed vertical line = burnout)")
+    p1 = _save(fig, out_dir, "m3_tvc_attitude.png")
+
+    fig, ax = plt.subplots(figsize=(8, 7))
+    for r, col in zip(runs, colors):
+        ax.plot(r["x_m"], r["z_m"], color=col, label=f"TVC on, start tilt {r['theta0_deg']:g}°")
+    if open_loop is not None:
+        ax.plot(open_loop["x_m"], open_loop["z_m"], color="gray", ls="--",
+                label="TVC off, start tilt 3°")
+    ax.set_xlabel("Downrange x (m)")
+    ax.set_ylabel("Altitude z (m)")
+    ax.set_aspect("equal", adjustable="datalim")
+    ax.grid(alpha=0.3)
+    ax.legend()
+    ax.set_title("Trajectory with and without TVC")
+    p2 = _save(fig, out_dir, "m3_tvc_trajectory.png")
+    return [p1, p2]
