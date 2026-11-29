@@ -21,6 +21,7 @@ import yaml
 from scipy.integrate import solve_ivp
 
 from . import plots
+from .aero import stability_report
 from .actuator import Servo
 from .controller import PID
 from .sensors import Imu
@@ -36,6 +37,10 @@ def make_output_dir(mode: str, cfg: dict) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     with open(out / "config_used.yaml", "w") as f:
         yaml.safe_dump(cfg, f, sort_keys=False)
+    # Every run prints and saves the stability margin (see aero.py for what it means).
+    report = stability_report(cfg, load_eng(cfg["motor"]["eng_file"]))
+    print(report)
+    (out / "stability.txt").write_text(report + "\n")
     return out
 
 

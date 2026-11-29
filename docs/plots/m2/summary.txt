@@ -1,6 +1,6 @@
 Open loop: gimbal frozen at a fixed angle for the whole flight.
-  gimbal  0.00 deg: tilt at burnout      0.0 deg, apogee  141.5 m, lands     0.0 m downrange after 12.6 s
-  gimbal  0.25 deg: tilt at burnout    336.1 deg, apogee   47.4 m, lands    84.9 m downrange after 6.7 s
-  gimbal  0.50 deg: tilt at burnout    457.5 deg, apogee   30.7 m, lands    71.6 m downrange after 5.8 s
-  gimbal  1.00 deg: tilt at burnout    667.3 deg, apogee   18.5 m, lands    42.7 m downrange after 4.0 s
-  gimbal  2.00 deg: tilt at burnout    864.2 deg, apogee   10.6 m, lands    24.6 m downrange after 3.5 s
+  gimbal  0.00 deg: tilt at burnout      0.0 deg, apogee  141.5 m, lands    -0.0 m downrange after 12.6 s
+  gimbal  0.25 deg: tilt at burnout    641.8 deg, apogee   34.3 m, lands    52.4 m downrange after 5.8 s
+  gimbal  0.50 deg: tilt at burnout    765.9 deg, apogee   23.7 m, lands    40.3 m downrange after 4.9 s
+  gimbal  1.00 deg: tilt at burnout    955.9 deg, apogee   15.4 m, lands    33.2 m downrange after 3.9 s
+  gimbal  2.00 deg: tilt at burnout   1006.4 deg, apogee    9.6 m, lands    21.1 m downrange after 3.5 s

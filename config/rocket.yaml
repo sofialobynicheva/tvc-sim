@@ -16,9 +16,23 @@ rocket:
   # "Moment of inertia at center of mass"). Pitch and yaw are equal for a round rocket.
   pitch_inertia_dry_kgm2: 0.035  # TODO: about a sideways axis (pitch/yaw)
   roll_inertia_dry_kgm2: 0.0005  # TODO: about the long axis (not used until 3D)
-  # Center of pressure: where aerodynamic forces act. A finless TVC rocket usually has its
-  # CP AHEAD of the CG (aerodynamically unstable), which is why it needs TVC at all.
-  cp_from_nose_m: 0.35           # TODO: get from OpenRocket, or the Barrowman equations
+
+# Aerodynamic shape. The center of pressure (CP) is COMPUTED from this with the Barrowman
+# method (tvcsim/aero.py), and the stability margin is printed on every run.
+aero:
+  nose:
+    shape: ogive                 # TODO: ogive, cone, or parabolic
+    length_m: 0.15               # TODO: nose cone length (tip to shoulder)
+  fins:
+    # Placeholder: 4 SMALL fins, too small to make the rocket stable on their own
+    # (margin about -0.8 calibers), which is typical for a TVC rocket. Set count: 0 if finless.
+    count: 4                     # TODO
+    root_chord_m: 0.08           # TODO: fin length along the body, where it attaches
+    tip_chord_m: 0.04            # TODO: fin length at its outer edge
+    span_m: 0.035                # TODO: how far one fin sticks out from the body tube
+    sweep_m: 0.04                # TODO: axial distance from root leading edge to tip leading edge
+    root_leading_edge_from_nose_m: 0.70   # TODO: where the fin's front edge meets the body
+  cp_override_from_nose_m: null  # set a number to force the CP (e.g. from OpenRocket)
 
 motor:
   eng_file: motors/PLACEHOLDER_F15.eng   # TODO: real .eng file from thrustcurve.org

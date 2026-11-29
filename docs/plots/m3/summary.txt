@@ -1,4 +1,4 @@
 Gains: kp=0.8 ki=0.3 kd=0.15  (control 100 Hz, IMU 500 Hz)
   starts vertical     : max tilt 0.00 deg, settles (<1 deg) by 0.00 s, saturated 0% of burn, apogee 141 m, drift at burnout 0.0 m
-  starts tilted 3 deg : max tilt 3.00 deg, settles (<1 deg) by 0.26 s, saturated 0% of burn, apogee 141 m, drift at burnout 0.4 m
-  open loop, tilted 3 deg: apogee 136 m, lands -34 m downrange
+  starts tilted 3 deg : max tilt 3.00 deg, settles (<1 deg) by 0.26 s, saturated 0% of burn, apogee 140 m, drift at burnout 0.1 m
+  open loop, tilted 3 deg: apogee 64 m, lands -35 m downrange

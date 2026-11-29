@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .aero import angle_of_attack, barrowman
 from .motor import Motor
 
 
@@ -125,15 +126,29 @@ def planar_forces(t_s: float, state: np.ndarray, cfg: dict, motor: Motor,
     # Gravity: acts at the CG, so it makes no torque.
     F_grav = np.array([0.0, -m * g])
 
-    # Drag: opposes the rocket's motion THROUGH THE AIR (so wind matters), acts at the CP.
+    # Aerodynamics. Both forces depend on the rocket's motion THROUGH THE AIR (so wind
+    # matters) and both act at the center of pressure (CP, from aero.py / Barrowman).
+    #   drag:         opposes the airflow direction
+    #   normal force: pushes sideways, perpendicular to the body, against the sideways
+    #                 motion; grows with the angle of attack. This is the "lift" that
+    #                 makes a finned rocket weathercock.
     v_air = np.array([vx - wind_x_mps, vz])
     speed = np.linalg.norm(v_air)
-    F_drag = -drag_force_N(cfg, speed) * v_air / speed if speed > 1e-9 else np.zeros(2)
-    a_cp = x_cg - cfg["rocket"]["cp_from_nose_m"]  # positive: CP ahead of CG (unstable)
-    torque_drag = a_cp * np.dot(F_drag, n)
+    bw = barrowman(cfg)
+    if speed > 1e-9:
+        F_drag = -drag_force_N(cfg, speed) * v_air / speed
+        alpha = angle_of_attack(v_air, b, n)
+        q_dyn = 0.5 * cfg["environment"]["air_density_kgpm3"] * speed ** 2
+        F_normal = -q_dyn * reference_area_m2(cfg) * bw["cn_alpha_per_rad"] * np.sin(alpha) * n
+    else:
+        F_drag, F_normal, alpha = np.zeros(2), np.zeros(2), 0.0
+    a_cp = x_cg - bw["cp_from_nose_m"]  # positive: CP ahead of CG (unstable)
+    torque_aero = a_cp * np.dot(F_drag + F_normal, n)
 
-    return {"F_total": F_thrust + F_grav + F_drag, "torque": torque_thrust + torque_drag,
-            "F_thrust": F_thrust, "F_drag": F_drag, "thrust_N": T, "mass_kg": m,
+    return {"F_total": F_thrust + F_grav + F_drag + F_normal,
+            "torque": torque_thrust + torque_aero,
+            "F_thrust": F_thrust, "F_drag": F_drag, "F_normal": F_normal, "alpha_rad": alpha,
+            "thrust_N": T, "mass_kg": m,
             "inertia_kgm2": mp["pitch_inertia_kgm2"], "cg_from_nose_m": x_cg}
 
 
